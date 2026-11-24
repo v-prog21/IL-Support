@@ -21,8 +21,10 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QItemSelectionModel>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
@@ -33,6 +35,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSet>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSplitter>
@@ -413,14 +416,192 @@ QWidget* MainWindow::buildRepoTab()
     auto* tab = new QWidget;
     auto* layout = new QVBoxLayout(tab);
     layout->setContentsMargins(18, 18, 18, 18);
+    layout->setSpacing(10);
 
-    auto* label = new QLabel(QStringLiteral(
-        "Раздел «Фишки» зарезервирован.\n\n"
-        "Здесь можно разместить полезные инструкции, шаблоны и заметки."));
-    label->setWordWrap(true);
-    label->setObjectName(QStringLiteral("muted"));
-    layout->addWidget(label);
-    layout->addStretch(1);
+    auto* title = new QLabel(QStringLiteral("Фишки"));
+    title->setObjectName(QStringLiteral("sectionTitle"));
+    layout->addWidget(title);
+
+    auto* hint = new QLabel(QStringLiteral(
+        "Полезные ссылки, инструкции и заметки для быстрого доступа."));
+    hint->setObjectName(QStringLiteral("muted"));
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+
+    auto* list = new QListWidget(tab);
+    list->setObjectName(QStringLiteral("linkList"));
+    list->setSelectionMode(QAbstractItemView::SingleSelection);
+    list->setAlternatingRowColors(false);
+    list->setSpacing(2);
+    layout->addWidget(list, 1);
+
+    auto* buttons = new QHBoxLayout;
+    buttons->setSpacing(8);
+    auto* addButton = new QPushButton(QStringLiteral("Добавить ссылку"), tab);
+    auto* editButton = new QPushButton(QStringLiteral("Изменить"), tab);
+    auto* removeButton = new QPushButton(QStringLiteral("Удалить"), tab);
+    auto* openButton = new QPushButton(QStringLiteral("Открыть"), tab);
+    editButton->setObjectName(QStringLiteral("btnSecondary"));
+    removeButton->setObjectName(QStringLiteral("btnSecondary"));
+    openButton->setObjectName(QStringLiteral("btnSecondary"));
+    buttons->addWidget(addButton);
+    buttons->addWidget(editButton);
+    buttons->addWidget(removeButton);
+    buttons->addStretch();
+    buttons->addWidget(openButton);
+    layout->addLayout(buttons);
+
+    const auto settingsKey = QStringLiteral("fishes/links");
+    const auto makeSettings = []() {
+        return QSettings(QStringLiteral("BugTracker"), QStringLiteral("BugTrackerApp"));
+    };
+
+    const auto loadLinks = [list, settingsKey, makeSettings]() {
+        list->clear();
+        QSettings settings = makeSettings();
+        const QJsonArray arr = QJsonDocument::fromJson(
+                                   settings.value(settingsKey).toByteArray())
+                                   .array();
+        for (const QJsonValue& value : arr) {
+            const QJsonObject obj = value.toObject();
+            const QString titleText = obj.value(QStringLiteral("title")).toString().trimmed();
+            const QString urlText = obj.value(QStringLiteral("url")).toString().trimmed();
+            if (titleText.isEmpty() && urlText.isEmpty())
+                continue;
+            const QString display = titleText.isEmpty() ? urlText : titleText;
+            auto* item = new QListWidgetItem(display, list);
+            item->setData(Qt::UserRole, titleText);
+            item->setData(Qt::UserRole + 1, urlText);
+            item->setToolTip(urlText.isEmpty() ? display : urlText);
+        }
+        if (list->count() > 0 && !list->currentItem())
+            list->setCurrentRow(0);
+    };
+
+    const auto saveLinks = [list, settingsKey, makeSettings]() {
+        QJsonArray arr;
+        for (int i = 0; i < list->count(); ++i) {
+            const QListWidgetItem* item = list->item(i);
+            QJsonObject obj;
+            obj.insert(QStringLiteral("title"), item->data(Qt::UserRole).toString());
+            obj.insert(QStringLiteral("url"), item->data(Qt::UserRole + 1).toString());
+            arr.append(obj);
+        }
+        QSettings settings = makeSettings();
+        settings.setValue(settingsKey, QJsonDocument(arr).toJson(QJsonDocument::Compact));
+    };
+
+    const auto updateButtons = [list, editButton, removeButton, openButton]() {
+        const bool hasSelection = list->currentItem() != nullptr;
+        editButton->setEnabled(hasSelection);
+        removeButton->setEnabled(hasSelection);
+        openButton->setEnabled(hasSelection);
+    };
+
+    const auto openCurrent = [this, list]() {
+        QListWidgetItem* item = list->currentItem();
+        if (!item)
+            return;
+        const QString urlText = item->data(Qt::UserRole + 1).toString().trimmed();
+        if (urlText.isEmpty()) {
+            QMessageBox::information(this, QStringLiteral("Ссылка"),
+                                     QStringLiteral("У этой записи нет URL."));
+            return;
+        }
+        QUrl url = QUrl::fromUserInput(urlText);
+        if (!url.isValid()) {
+            QMessageBox::warning(this, QStringLiteral("Ссылка"),
+                                 QStringLiteral("Некорректный URL:\n%1").arg(urlText));
+            return;
+        }
+        QDesktopServices::openUrl(url);
+    };
+
+    connect(list, &QListWidget::itemSelectionChanged, tab, updateButtons);
+    connect(list, &QListWidget::itemDoubleClicked, tab, [openCurrent](QListWidgetItem*) {
+        openCurrent();
+    });
+
+    connect(addButton, &QPushButton::clicked, tab, [this, list, saveLinks, updateButtons]() {
+        bool okTitle = false;
+        const QString titleText = QInputDialog::getText(
+                                      this, QStringLiteral("Добавить ссылку"),
+                                      QStringLiteral("Название:"),
+                                      QLineEdit::Normal, QString(), &okTitle)
+                                      .trimmed();
+        if (!okTitle)
+            return;
+        bool okUrl = false;
+        const QString urlText = QInputDialog::getText(
+                                    this, QStringLiteral("Добавить ссылку"),
+                                    QStringLiteral("URL или путь:"),
+                                    QLineEdit::Normal, QStringLiteral("https://"), &okUrl)
+                                    .trimmed();
+        if (!okUrl)
+            return;
+        if (titleText.isEmpty() && urlText.isEmpty())
+            return;
+
+        const QString display = titleText.isEmpty() ? urlText : titleText;
+        auto* item = new QListWidgetItem(display, list);
+        item->setData(Qt::UserRole, titleText);
+        item->setData(Qt::UserRole + 1, urlText);
+        item->setToolTip(urlText.isEmpty() ? display : urlText);
+        list->setCurrentItem(item);
+        saveLinks();
+        updateButtons();
+    });
+
+    connect(editButton, &QPushButton::clicked, tab, [this, list, saveLinks]() {
+        QListWidgetItem* item = list->currentItem();
+        if (!item)
+            return;
+        bool okTitle = false;
+        const QString currentTitle = item->data(Qt::UserRole).toString();
+        const QString titleText = QInputDialog::getText(
+                                      this, QStringLiteral("Изменить ссылку"),
+                                      QStringLiteral("Название:"),
+                                      QLineEdit::Normal, currentTitle, &okTitle)
+                                      .trimmed();
+        if (!okTitle)
+            return;
+        bool okUrl = false;
+        const QString currentUrl = item->data(Qt::UserRole + 1).toString();
+        const QString urlText = QInputDialog::getText(
+                                    this, QStringLiteral("Изменить ссылку"),
+                                    QStringLiteral("URL или путь:"),
+                                    QLineEdit::Normal, currentUrl, &okUrl)
+                                    .trimmed();
+        if (!okUrl)
+            return;
+
+        const QString display = titleText.isEmpty() ? urlText : titleText;
+        item->setText(display);
+        item->setData(Qt::UserRole, titleText);
+        item->setData(Qt::UserRole + 1, urlText);
+        item->setToolTip(urlText.isEmpty() ? display : urlText);
+        saveLinks();
+    });
+
+    connect(removeButton, &QPushButton::clicked, tab, [this, list, saveLinks, updateButtons]() {
+        QListWidgetItem* item = list->currentItem();
+        if (!item)
+            return;
+        const QString name = item->text();
+        if (QMessageBox::question(this, QStringLiteral("Удалить ссылку"),
+                                  QStringLiteral("Удалить «%1»?").arg(name))
+            != QMessageBox::Yes) {
+            return;
+        }
+        delete item;
+        saveLinks();
+        updateButtons();
+    });
+
+    connect(openButton, &QPushButton::clicked, tab, [openCurrent]() { openCurrent(); });
+
+    loadLinks();
+    updateButtons();
     return tab;
 }
 

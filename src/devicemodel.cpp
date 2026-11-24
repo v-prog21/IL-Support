@@ -17,7 +17,60 @@ void DeviceTableModel::setDevices(const QList<Device>& devices)
 {
     beginResetModel();
     m_devices = devices;
+    rebuildCache();
     endResetModel();
+}
+
+void DeviceTableModel::rebuildCache()
+{
+    m_cache.resize(m_devices.size());
+    for (int i = 0; i < m_devices.size(); ++i) {
+        const Device& d = m_devices.at(i);
+        RowCache& c = m_cache[i];
+
+        c.bucket = DeviceUtils::bucket(d.active, d.latestEnd);
+        c.fgisHasUpdate = d.fgisHasUpdate;
+        c.name = d.name.trimmed().isEmpty() ? QStringLiteral("Без названия") : d.name.trimmed();
+        c.factory = d.factoryNum.trimmed().isEmpty() ? QStringLiteral("—") : d.factoryNum.trimmed();
+
+        if (!d.latestBegin.isEmpty() && !d.latestEnd.isEmpty()) {
+            c.verification = QStringLiteral("%1 — %2")
+                                 .arg(DeviceUtils::formatDateRu(d.latestBegin),
+                                      DeviceUtils::formatDateRu(d.latestEnd));
+        } else if (!d.latestBegin.isEmpty()) {
+            c.verification = DeviceUtils::formatDateRu(d.latestBegin) + QStringLiteral(" —");
+        } else if (!d.latestEnd.isEmpty()) {
+            c.verification = QStringLiteral("— ") + DeviceUtils::formatDateRu(d.latestEnd);
+        } else {
+            c.verification = QStringLiteral("Нет данных");
+        }
+
+        c.statusText = DeviceUtils::indicatorText(c.bucket);
+        c.sortName = c.name.toLower();
+        c.sortFactory = d.factoryNum.trimmed().toLower();
+        c.filterText = QStringLiteral("%1 %2 %3 %4")
+                           .arg(c.name, d.factoryNum, d.regNum, d.id)
+                           .toLower();
+
+        QStringList lines;
+        lines << QStringLiteral("<b>%1</b>").arg(c.name.toHtmlEscaped());
+        const QString reg = d.regNum.trimmed();
+        if (!reg.isEmpty())
+            lines << QStringLiteral("Рег. номер: %1").arg(reg.toHtmlEscaped());
+        if (c.factory != QStringLiteral("—"))
+            lines << QStringLiteral("Заводской номер: %1").arg(c.factory.toHtmlEscaped());
+        lines << QStringLiteral("Поверка: %1").arg(c.verification.toHtmlEscaped());
+        lines << QStringLiteral("Статус: %1").arg(DeviceUtils::indicatorTooltip(d.active, d.latestEnd));
+        if (d.fgisHasUpdate) {
+            lines << QStringLiteral(
+                "<span style='color:#1d4ed8;'>ФГИС: новая поверка от %1</span>")
+                         .arg(DeviceUtils::formatDateRu(d.fgisNewBegin).toHtmlEscaped());
+        } else if (!d.fgisCheckedAt.trimmed().isEmpty()) {
+            lines << QStringLiteral("ФГИС: проверено %1").arg(d.fgisCheckedAt.trimmed().toHtmlEscaped());
+        }
+        lines << QStringLiteral("<i>Двойной клик — подробные сведения</i>");
+        c.tooltip = lines.join(QStringLiteral("<br>"));
+    }
 }
 
 Device DeviceTableModel::deviceAt(int row) const
@@ -42,32 +95,18 @@ QVariant DeviceTableModel::data(const QModelIndex& index, int role) const
     if (!index.isValid() || index.row() < 0 || index.row() >= m_devices.size())
         return {};
 
-    const Device& d = m_devices.at(index.row());
-    const auto bucket = DeviceUtils::bucket(d.active, d.latestEnd);
-    const QString name = d.name.trimmed().isEmpty() ? QStringLiteral("Без названия") : d.name;
-    const QString factory = d.factoryNum.trimmed().isEmpty() ? QStringLiteral("—") : d.factoryNum;
-
-    QString verification;
-    if (!d.latestBegin.isEmpty() && !d.latestEnd.isEmpty()) {
-        verification = QStringLiteral("%1 — %2")
-                           .arg(DeviceUtils::formatDateRu(d.latestBegin),
-                                DeviceUtils::formatDateRu(d.latestEnd));
-    } else if (!d.latestBegin.isEmpty()) {
-        verification = DeviceUtils::formatDateRu(d.latestBegin) + QStringLiteral(" —");
-    } else if (!d.latestEnd.isEmpty()) {
-        verification = QStringLiteral("— ") + DeviceUtils::formatDateRu(d.latestEnd);
-    } else {
-        verification = QStringLiteral("Нет данных");
-    }
+    const int row = index.row();
+    const Device& d = m_devices.at(row);
+    const RowCache& c = m_cache.at(row);
 
     switch (role) {
     case Qt::DisplayRole:
         switch (index.column()) {
-        case ColNum:          return index.row() + 1;
-        case ColName:         return name;
-        case ColFactory:      return factory;
-        case ColVerification: return verification;
-        case ColIndicator:    return DeviceUtils::indicatorShort(bucket);
+        case ColNum:          return row + 1;
+        case ColName:         return c.name;
+        case ColFactory:      return c.factory;
+        case ColVerification: return c.verification;
+        case ColIndicator:    return DeviceUtils::indicatorShort(c.bucket);
         }
         break;
 
@@ -82,27 +121,17 @@ QVariant DeviceTableModel::data(const QModelIndex& index, int role) const
             return int(Qt::AlignVCenter | Qt::AlignLeft);
         }
 
-    case Qt::ToolTipRole: {
-        QStringList lines;
-        lines << QStringLiteral("<b>%1</b>").arg(name.toHtmlEscaped());
-        if (!d.regNum.trimmed().isEmpty())
-            lines << QStringLiteral("Рег. номер: %1").arg(d.regNum.toHtmlEscaped());
-        if (!factory.isEmpty())
-            lines << QStringLiteral("Заводской номер: %1").arg(factory.toHtmlEscaped());
-        lines << QStringLiteral("Поверка: %1").arg(verification.toHtmlEscaped());
-        lines << QStringLiteral("Статус: %1").arg(DeviceUtils::indicatorTooltip(d.active, d.latestEnd));
-        lines << QStringLiteral("<i>Двойной клик — подробные сведения</i>");
-        return lines.join(QStringLiteral("<br>"));
-    }
+    case Qt::ToolTipRole:
+        return c.tooltip;
 
     case Qt::ForegroundRole:
         if (index.column() == ColVerification) {
-            if (bucket == DeviceUtils::Expired)
+            if (c.bucket == DeviceUtils::Expired)
                 return QColor(QStringLiteral("#b91c1c"));
-            if (bucket == DeviceUtils::Expiring)
+            if (c.bucket == DeviceUtils::Expiring)
                 return QColor(QStringLiteral("#b45309"));
         }
-        if (index.column() == ColFactory && d.factoryNum.trimmed().isEmpty())
+        if (index.column() == ColFactory && c.factory == QStringLiteral("—"))
             return QColor(QStringLiteral("#94a3b8"));
         break;
 
@@ -114,26 +143,27 @@ QVariant DeviceTableModel::data(const QModelIndex& index, int role) const
             return ok ? QVariant(numeric) : QVariant(d.id);
         }
         case ColName:
-            return name.toLower();
+            return c.sortName;
         case ColFactory:
-            return d.factoryNum.trimmed().toLower();
+            return c.sortFactory;
         case ColVerification:
             return d.latestEnd;
         case ColIndicator:
-            return int(bucket);
+            return int(c.bucket);
         }
         break;
 
     case FilterRole:
-        return QStringLiteral("%1 %2 %3 %4")
-            .arg(name, d.factoryNum, d.regNum, d.id)
-            .toLower();
+        return c.filterText;
 
     case BucketRole:
-        return int(bucket);
+        return int(c.bucket);
 
     case StatusTextRole:
-        return DeviceUtils::indicatorText(bucket);
+        return c.statusText;
+
+    case FgisUpdatedRole:
+        return c.fgisHasUpdate;
 
     case DeviceIdRole:
         return d.id;
@@ -236,19 +266,29 @@ void DeviceStatusDelegate::paint(QPainter* painter, const QStyleOptionViewItem& 
         style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
 
     const int bucket = index.data(DeviceTableModel::BucketRole).toInt();
-    const QString text = index.data(DeviceTableModel::StatusTextRole).toString();
-    const QColor fg = DeviceUtils::indicatorColor(static_cast<DeviceUtils::IndicatorBucket>(bucket));
-    const QColor bg = DeviceUtils::indicatorBackground(static_cast<DeviceUtils::IndicatorBucket>(bucket));
+    const bool updated = index.data(DeviceTableModel::FgisUpdatedRole).toBool();
+    const QString text = updated
+                             ? QStringLiteral("Обновлено")
+                             : index.data(DeviceTableModel::StatusTextRole).toString();
+    const QColor fg = updated
+                         ? QColor(QStringLiteral("#1d4ed8"))
+                         : DeviceUtils::indicatorColor(
+                               static_cast<DeviceUtils::IndicatorBucket>(bucket));
+    const QColor bg = updated
+                          ? QColor(QStringLiteral("#dbeafe"))
+                          : DeviceUtils::indicatorBackground(
+                                static_cast<DeviceUtils::IndicatorBucket>(bucket));
 
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing, true);
 
     QFont font = opt.font;
-    font.setPointSizeF(font.pointSizeF() * 0.92);
+    if (font.pointSizeF() > 0)
+        font.setPointSizeF(font.pointSizeF() * 0.92);
     font.setWeight(QFont::DemiBold);
     painter->setFont(font);
 
-    const QFontMetrics fm(font);
+    const QFontMetrics fm = painter->fontMetrics();
     const int w = qMin(opt.rect.width() - 14, fm.horizontalAdvance(text) + 26);
     const int h = 24;
     const QRect badge(opt.rect.center().x() - w / 2, opt.rect.center().y() - h / 2, w, h);

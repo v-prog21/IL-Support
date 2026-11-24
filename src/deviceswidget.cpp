@@ -4,7 +4,7 @@
 #include "devicemodel.h"
 #include "deviceutils.h"
 #include "fgisclient.h"
-#include "fgissearchdialog.h"
+#include "fgiswindow.h"
 #include "settingsmanager.h"
 
 #include <QApplication>
@@ -57,6 +57,7 @@ DevicesWidget::DevicesWidget(QWidget* parent)
     m_table->setWordWrap(false);
     m_table->setFrameShape(QFrame::NoFrame);
     m_table->verticalHeader()->setVisible(false);
+    m_table->verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
     m_table->verticalHeader()->setDefaultSectionSize(42);
 
     QHeaderView* header = m_table->horizontalHeader();
@@ -100,7 +101,7 @@ DevicesWidget::DevicesWidget(QWidget* parent)
         updateStats();
     });
     connect(m_refreshButton, &QPushButton::clicked, this, [this] { startImport(true); });
-    connect(m_fgisSearchButton, &QPushButton::clicked, this, &DevicesWidget::openFgisSearch);
+    connect(m_fgisWindowButton, &QPushButton::clicked, this, &DevicesWidget::openFgisWindow);
     connect(m_table, &QTableView::doubleClicked, this, [this](const QModelIndex&) {
         openDetailsForCurrent();
     });
@@ -109,7 +110,6 @@ DevicesWidget::DevicesWidget(QWidget* parent)
     connect(m_table->selectionModel(), &QItemSelectionModel::selectionChanged,
             this, &DevicesWidget::updateSelectionActions);
     connect(m_detailsButton, &QPushButton::clicked, this, &DevicesWidget::openDetailsForCurrent);
-    connect(m_fgisButton, &QPushButton::clicked, this, &DevicesWidget::openFgisForCurrent);
     connect(m_fgis, &FgisClient::statusMessage, this, &DevicesWidget::statusMessage);
 
     reloadFromCache();
@@ -144,11 +144,12 @@ QWidget* DevicesWidget::buildToolbar()
 
     row->addStretch(1);
 
-    m_fgisSearchButton = new QPushButton(QStringLiteral("Поиск в ФГИС"));
-    m_fgisSearchButton->setObjectName(QStringLiteral("btnSecondary"));
-    m_fgisSearchButton->setToolTip(QStringLiteral(
-        "Поиск поверок через API ФГИС «Аршин» с получением прямой ссылки на карточку"));
-    row->addWidget(m_fgisSearchButton);
+    m_fgisWindowButton = new QPushButton(QStringLiteral("ФГИС «Аршин»"));
+    m_fgisWindowButton->setObjectName(QStringLiteral("btnSecondary"));
+    m_fgisWindowButton->setToolTip(QStringLiteral(
+        "Открыть окно ФГИС «Аршин»: приборы с истекающей и просроченной поверкой, "
+        "поиск по API и обновление поверок"));
+    row->addWidget(m_fgisWindowButton);
 
     m_refreshButton = new QPushButton(QStringLiteral("Обновить из MDB"));
     m_refreshButton->setToolTip(QStringLiteral("Прочитать файл MDB и обновить локальный кэш приборов"));
@@ -183,11 +184,6 @@ QWidget* DevicesWidget::buildBottomBar()
     m_detailsButton->setObjectName(QStringLiteral("btnSecondary"));
     m_detailsButton->setEnabled(false);
     row->addWidget(m_detailsButton);
-
-    m_fgisButton = new QPushButton(QStringLiteral("ФГИС «Аршин»"));
-    m_fgisButton->setObjectName(QStringLiteral("btnSecondary"));
-    m_fgisButton->setEnabled(false);
-    row->addWidget(m_fgisButton);
 
     return bar;
 }
@@ -224,12 +220,9 @@ QWidget* DevicesWidget::buildEmptyPage()
     buttons->setSpacing(8);
     buttons->addStretch();
     auto* importButton = new QPushButton(QStringLiteral("Загрузить из MDB"));
-    auto* searchButton = new QPushButton(QStringLiteral("Поиск в ФГИС (API)"));
-    searchButton->setObjectName(QStringLiteral("btnSecondary"));
     auto* settingsButton = new QPushButton(QStringLiteral("Открыть настройки"));
     settingsButton->setObjectName(QStringLiteral("btnSecondary"));
     buttons->addWidget(importButton);
-    buttons->addWidget(searchButton);
     buttons->addWidget(settingsButton);
     buttons->addStretch();
     layout->addLayout(buttons);
@@ -237,7 +230,6 @@ QWidget* DevicesWidget::buildEmptyPage()
     layout->addStretch(1);
 
     connect(importButton, &QPushButton::clicked, this, [this] { startImport(true); });
-    connect(searchButton, &QPushButton::clicked, this, &DevicesWidget::openFgisSearch);
     connect(settingsButton, &QPushButton::clicked, this, &DevicesWidget::requestSettings);
     return page;
 }
@@ -342,22 +334,7 @@ void DevicesWidget::updateEmptyState()
 void DevicesWidget::updateSelectionActions()
 {
     const QModelIndex index = m_table->currentIndex();
-    const bool hasSelection = index.isValid();
-    m_detailsButton->setEnabled(hasSelection);
-
-    bool hasDocument = false;
-    if (hasSelection) {
-        const QModelIndex source = m_proxy->mapToSource(index);
-        const Device d = m_model->deviceAt(source.row());
-        const QList<DeviceTest> tests = m_repo.testsForDevice(d.id);
-        for (const DeviceTest& t : tests) {
-            if (!t.numDoc.trimmed().isEmpty()) {
-                hasDocument = true;
-                break;
-            }
-        }
-    }
-    m_fgisButton->setEnabled(hasDocument);
+    m_detailsButton->setEnabled(index.isValid());
 }
 
 void DevicesWidget::openDetailsForCurrent()
@@ -373,50 +350,36 @@ void DevicesWidget::openDetailsForCurrent()
 
     const QList<DeviceTest> tests = m_repo.testsForDevice(d.id);
     DeviceDetailDialog dialog(d, tests, this);
-    connect(&dialog, &DeviceDetailDialog::fgisRequested, m_fgis, &FgisClient::openDocument);
+    connect(&dialog, &DeviceDetailDialog::fgisRequested, this,
+            [this](const QString& vriId, const QString& numDoc) {
+                m_fgis->openVerification(vriId, numDoc);
+            });
     dialog.exec();
 }
 
-void DevicesWidget::openFgisForCurrent()
+void DevicesWidget::openFgisWindow()
 {
-    const QModelIndex index = m_table->currentIndex();
-    if (!index.isValid())
-        return;
-
-    const QModelIndex source = m_proxy->mapToSource(index);
-    const Device d = m_model->deviceAt(source.row());
-    const QList<DeviceTest> tests = m_repo.testsForDevice(d.id);
-    for (const DeviceTest& t : tests) {
-        if (!t.numDoc.trimmed().isEmpty()) {
-            m_fgis->openDocument(t.numDoc);
-            return;
-        }
+    if (!m_fgisWindow) {
+        m_fgisWindow = new FgisWindow(this);
+        m_fgisWindow->setAttribute(Qt::WA_DeleteOnClose, true);
+        connect(m_fgisWindow, &FgisWindow::statusMessage, this, &DevicesWidget::statusMessage);
+        connect(m_fgisWindow, &FgisWindow::devicesChanged, this, [this] {
+            reloadFromCache();
+        });
+        connect(m_fgisWindow, &FgisWindow::requestMdbImport, this, [this] {
+            startImport(true);
+        });
+        connect(m_fgisWindow, &QObject::destroyed, this, [this] {
+            m_fgisWindow = nullptr;
+        });
+        m_fgisWindow->show();
+    } else {
+        m_fgisWindow->reload();
+        m_fgisWindow->show();
     }
-    emit statusMessage(QStringLiteral("У прибора нет номера документа поверки."));
-}
 
-void DevicesWidget::openFgisSearch()
-{
-    FgisSearchDialog dialog(this);
-    const QModelIndex index = m_table->currentIndex();
-    if (index.isValid()) {
-        const QModelIndex source = m_proxy->mapToSource(index);
-        const Device d = m_model->deviceAt(source.row());
-        const QList<DeviceTest> tests = m_repo.testsForDevice(d.id);
-        QString initial;
-        for (const DeviceTest& t : tests) {
-            if (!t.numDoc.trimmed().isEmpty()) {
-                initial = t.numDoc;
-                break;
-            }
-        }
-        if (initial.isEmpty())
-            initial = d.factoryNum.isEmpty() ? d.name : d.factoryNum;
-        dialog.setInitialQuery(initial);
-    } else if (m_search) {
-        dialog.setInitialQuery(m_search->text());
-    }
-    dialog.exec();
+    m_fgisWindow->raise();
+    m_fgisWindow->activateWindow();
 }
 
 void DevicesWidget::showContextMenu(const QPoint& position)
@@ -433,19 +396,6 @@ void DevicesWidget::showContextMenu(const QPoint& position)
 
     QMenu menu(this);
     QAction* detailsAction = menu.addAction(QStringLiteral("Дополнительные сведения"));
-    QAction* fgisAction = menu.addAction(QStringLiteral("Открыть в ФГИС «Аршин»"));
-    QAction* fgisSearchAction = menu.addAction(QStringLiteral("Поиск в ФГИС по API…"));
-    bool hasDocument = false;
-    QString firstDoc;
-    const QList<DeviceTest> tests = m_repo.testsForDevice(d.id);
-    for (const DeviceTest& t : tests) {
-        if (!t.numDoc.trimmed().isEmpty()) {
-            hasDocument = true;
-            firstDoc = t.numDoc;
-            break;
-        }
-    }
-    fgisAction->setEnabled(hasDocument);
     menu.addSeparator();
     QAction* copyName = menu.addAction(QStringLiteral("Копировать название"));
     QAction* copyFactory = menu.addAction(QStringLiteral("Копировать заводской номер"));
@@ -453,13 +403,6 @@ void DevicesWidget::showContextMenu(const QPoint& position)
     QAction* chosen = menu.exec(m_table->viewport()->mapToGlobal(position));
     if (chosen == detailsAction) {
         openDetailsForCurrent();
-    } else if (chosen == fgisAction) {
-        openFgisForCurrent();
-    } else if (chosen == fgisSearchAction) {
-        FgisSearchDialog dialog(this);
-        dialog.setInitialQuery(!firstDoc.isEmpty() ? firstDoc
-                                                   : (d.factoryNum.isEmpty() ? d.name : d.factoryNum));
-        dialog.exec();
     } else if (chosen == copyName) {
         QApplication::clipboard()->setText(d.name);
     } else if (chosen == copyFactory) {
@@ -517,6 +460,10 @@ void DevicesWidget::setImporting(bool importing, const QString& message)
     m_refreshButton->setText(importing ? QStringLiteral("Импорт…")
                                        : QStringLiteral("Обновить из MDB"));
     m_progress->setVisible(importing);
+    // Пока читается MDB, окно «Аршин» лучше не трогать: локальная база
+    // в этот момент заменяется целиком.
+    if (m_fgisWindow)
+        m_fgisWindow->setEnabled(!importing);
     if (!message.isEmpty()) {
         if (m_emptyStatus)
             m_emptyStatus->setText(message);
@@ -537,6 +484,9 @@ void DevicesWidget::finishImport(const DeviceImportResult& result)
 
     m_autoImportChecked = true;
     reloadFromCache();
+    // Импорт сбрасывает отметки ФГИС: окно «Аршин» должно пересобрать список.
+    if (m_fgisWindow)
+        m_fgisWindow->reload();
     const QString message = QStringLiteral("Импортировано приборов: %1, сотрудников: %2.")
                                 .arg(result.devices).arg(result.persons);
     emit statusMessage(message);

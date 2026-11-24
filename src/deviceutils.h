@@ -26,6 +26,22 @@ QString factorName(int id);
 IndicatorBucket bucket(bool active, const QString& endDate);
 int daysLeft(const QString& endDate);
 
+/// Входит ли прибор в список наблюдения ФГИС: поверка истекает в ближайшие
+/// `days` дней (по умолчанию 7) или уже просрочена.
+bool expiresSoon(const QString& endDate, int days = 7);
+
+/// Принадлежит ли организация-поверитель лаборатории «Территория безопасности».
+/// Проверяются оба слова в любом регистре и порядке, допускаются лишние слова.
+bool isOurLab(const QString& orgTitle);
+
+/// Совпадают ли названия организаций с точностью до регистра, кавычек
+/// («ёлочки», обычные, типографские) и лишних пробелов.
+bool sameOrganization(const QString& left, const QString& right);
+
+/// Сравнение дат поверок. Возвращает >0, если `candidate` новее `stored`,
+/// 0 — даты совпадают, <0 — кандидат старее или не распознан.
+int compareVerificationDates(const QString& candidate, const QString& stored);
+
 QString indicatorShort(IndicatorBucket bucket);
 QString indicatorText(IndicatorBucket bucket);
 QString indicatorTooltip(bool active, const QString& endDate);

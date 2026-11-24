@@ -28,6 +28,8 @@ add_executable(SupportIL
     src/devicedetaildialog.h
     src/fgisclient.cpp
     src/fgisclient.h
+    src/fgiswindow.cpp
+    src/fgiswindow.h
     src/deviceswidget.cpp
     src/deviceswidget.h
     src/networkmanager.cpp
@@ -103,6 +105,12 @@ if(SUPPORTIL_BUILD_TESTS)
 
     add_executable(supportil_selftest
         tests/selftest.cpp
+        src/deviceutils.cpp
+        src/deviceutils.h
+        src/devicerepository.cpp
+        src/devicerepository.h
+        src/fgisclient.cpp
+        src/fgisclient.h
         src/reportmanager.cpp
         src/reportmanager.h
         src/networkmanager.cpp
@@ -111,6 +119,6 @@ if(SUPPORTIL_BUILD_TESTS)
         src/settingsmanager.h
     )
     target_include_directories(supportil_selftest PRIVATE src)
-    target_link_libraries(supportil_selftest PRIVATE Qt6::Core Qt6::Network Qt6::Sql)
+    target_link_libraries(supportil_selftest PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::Sql)
     add_test(NAME supportil_selftest COMMAND supportil_selftest)
 endif()

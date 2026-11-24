@@ -13,10 +13,10 @@ public:
                        QWidget* parent = nullptr);
 
 signals:
-    void fgisRequested(const QString& numDoc);
+    void fgisRequested(const QString& vriId, const QString& numDoc);
 
 private:
-    QString selectedNumDoc() const;
+    int selectedTestIndex() const;
 
     QList<DeviceTest> m_tests;
     QTableWidget* m_testsTable = nullptr;

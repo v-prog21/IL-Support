@@ -9,6 +9,8 @@ struct DeviceTest {
     QString numDoc;
     QString beginDate;   // ISO yyyy-MM-dd (если удалось распознать)
     QString endDate;
+    QString vriId;       // идентификатор карточки ФГИС «Аршин» (если известен)
+    QString source;      // "mdb" — из MDB (единственный источник данных)
 };
 
 struct Device {
@@ -26,6 +28,16 @@ struct Device {
     QString latestBegin;
     QString latestEnd;
     int testCount = 0;
+
+    // Состояние проверки в ФГИС «Аршин».
+    QString fgisCheckedAt;   // когда последний раз проверяли прибор
+    QString fgisUpdateAt;    // когда найдена новая поверка (синий индикатор)
+    bool fgisHasUpdate = false;
+    QString fgisVriId;       // карточка новой поверки
+    QString fgisNewBegin;
+    QString fgisNewEnd;
+    QString fgisNewDoc;
+    QString fgisNewOrg;
 };
 
 struct DeviceImportResult {
@@ -60,9 +72,25 @@ public:
     DeviceImportResult importFromMdb(const QString& mdbPath);
     bool vacuum();
 
+    /// Отмечает, что прибор проверен в ФГИС, но новой поверки не найдено.
+    bool markFgisChecked(const QString& deviceId, const QString& checkedAt);
+
+    /// Сохраняет отметку о найденной в ФГИС новой поверке и включает синий
+    /// индикатор «Обновлено». База приборов при этом НЕ меняется: поверка
+    /// остаётся только отметкой до следующего импорта из MDB.
+    bool markFgisUpdate(const QString& deviceId,
+                        const QString& vriId,
+                        const QString& orgTitle,
+                        const QString& verificationDate,
+                        const QString& validDate,
+                        const QString& resultDocnum,
+                        const QString& checkedAt,
+                        QString* error = nullptr);
+
 private:
     bool open();
     bool ensureSchema();
+    bool ensureColumn(const QString& table, const QString& column, const QString& definition);
     void recomputeActive(const QList<Device>& devices);
     void setMeta(const QString& key, const QString& value);
 

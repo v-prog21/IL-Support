@@ -1,43 +1,96 @@
 #pragma once
 
+#include <QList>
 #include <QObject>
-#include <QStringList>
+#include <QString>
 
+class QJsonObject;
+class QJsonValue;
 class QNetworkAccessManager;
+class QUrl;
 
 struct FgisVriResult {
     QString vriId;
     QString miNumber;
+    QString mitNumber;
+    QString mitTitle;
+    QString mitNotation;
+    QString miModification;
     QString resultDocnum;
     QString verificationDate;
     QString validDate;
     QString orgTitle;
+    bool applicability = true;
 };
 
-/// Поиск карточки поверки в ФГИС «Аршин» по номеру документа.
-/// Реализует публичный интерфейс eapi/vri согласно руководству пользователя.
+/// Параметры атрибутивного поиска ФГИС «Аршин» (eapi/vri).
+struct FgisSearchParams {
+    QString searchText;
+    QString miNumber;
+    QString mitNumber;
+    QString resultDocnum;
+    QString verificationDateStart;
+    QString verificationDateEnd;
+    int year = 0;
+    int rows = 50;
+    int start = 0;
+    bool sortByVerificationDateDesc = true;
+
+    bool isEmpty() const
+    {
+        return searchText.trimmed().isEmpty()
+            && miNumber.trimmed().isEmpty()
+            && mitNumber.trimmed().isEmpty()
+            && resultDocnum.trimmed().isEmpty()
+            && verificationDateStart.trimmed().isEmpty()
+            && verificationDateEnd.trimmed().isEmpty()
+            && year <= 0;
+    }
+};
+
+/// Выбирает наиболее подходящую запись о поверке среди полученных из ФГИС.
+/// Аннулированные записи игнорируются. Если записей несколько, предпочтение
+/// отдаётся лаборатории «Территория безопасности», затем — организации,
+/// выполнявшей последнюю поверку по базе, иначе — самой свежей записи.
+/// `storedDate` — дата последней поверки в локальной базе.
+FgisVriResult chooseLatestVerification(const QList<FgisVriResult>& candidates,
+                                       const QString& storedDate,
+                                       const QString& storedOrg = QString());
+
+/// Клиент публичного интерфейса ФГИС «Аршин» (eapi/vri).
+/// Поддерживает атрибутивный поиск и открытие прямой карточки по vri_id.
 class FgisClient : public QObject {
     Q_OBJECT
 public:
     explicit FgisClient(QObject* parent = nullptr);
 
-    /// Открывает прямую карточку cm/results/{vri_id} для найденного документа.
-    void openDocument(const QString& numDoc);
+    /// Атрибутивный поиск. Результат приходит сигналом searchFinished.
+    void searchAttributes(const FgisSearchParams& params, int requestId = 0);
 
-    /// Выполняет поиск через eapi/vri и возвращает результаты сигналом.
-    void search(const QString& query, int rows = 30);
+    /// Поиск последней поверки конкретного прибора.
+    void fetchLatest(const QString& miNumber, const QString& mitNumber,
+                     const QString& verificationDateStart, int requestId = 0);
+
+    /// Открывает карточку поверки. Если известен vri_id — сразу по прямой
+    /// ссылке; иначе карточка находится через API по номеру документа.
+    /// Поиск в адресной строке браузера не используется.
+    void openVerification(const QString& vriId, const QString& numDoc = QString());
 
     static QString directCardUrl(const QString& vriId);
-    static QString searchPageUrl(const QString& query);
+
+    /// Собирает URL запроса к eapi/vri (используется и в автотестах).
+    static QUrl buildSearchUrl(const FgisSearchParams& params);
 
 signals:
     void statusMessage(const QString& message);
-    void searchFinished(const QList<FgisVriResult>& results, const QString& error);
+    void searchFinished(int requestId, const QList<FgisVriResult>& results,
+                        int total, const QString& error);
 
 private:
-    void openFallback(const QString& numDoc);
+    void runQuery(const QUrl& url, int requestId);
     void openVriCard(const QString& vriId);
     static QString valueToString(const QJsonValue& value);
+    static QList<FgisVriResult> parseItems(const QJsonObject& root, int* total);
 
     QNetworkAccessManager* m_network;
 };

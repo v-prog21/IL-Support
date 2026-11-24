@@ -96,7 +96,15 @@ bool DeviceRepository::ensureSchema()
             "  si_err TEXT,"
             "  dop_fld3 TEXT,"
             "  active INTEGER DEFAULT 1,"
-            "  data_hash TEXT"
+            "  data_hash TEXT,"
+            "  fgis_checked_at TEXT,"
+            "  fgis_update_at TEXT,"
+            "  fgis_has_update INTEGER DEFAULT 0,"
+            "  fgis_vri_id TEXT,"
+            "  fgis_new_begin TEXT,"
+            "  fgis_new_end TEXT,"
+            "  fgis_new_doc TEXT,"
+            "  fgis_new_org TEXT"
             ")"),
         QStringLiteral(
             "CREATE TABLE IF NOT EXISTS device_tests ("
@@ -106,6 +114,8 @@ bool DeviceRepository::ensureSchema()
             "  num_doc TEXT,"
             "  begin_date TEXT,"
             "  end_date TEXT,"
+            "  vri_id TEXT,"
+            "  source TEXT DEFAULT 'mdb',"
             "  FOREIGN KEY (dev_id) REFERENCES devices(id) ON DELETE CASCADE"
             ")"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_tests_dev ON device_tests(dev_id, begin_date DESC)"),
@@ -130,6 +140,81 @@ bool DeviceRepository::ensureSchema()
             return false;
         }
     }
+
+    // Идемпотентная миграция баз, созданных предыдущими версиями.
+    struct ColumnDef { const char* name; const char* definition; };
+    static const ColumnDef deviceColumns[] = {
+        {"fgis_checked_at",  "TEXT"},
+        {"fgis_update_at",   "TEXT"},
+        {"fgis_has_update",  "INTEGER DEFAULT 0"},
+        {"fgis_vri_id",      "TEXT"},
+        {"fgis_new_begin",   "TEXT"},
+        {"fgis_new_end",     "TEXT"},
+        {"fgis_new_doc",     "TEXT"},
+        {"fgis_new_org",     "TEXT"}
+    };
+    for (const ColumnDef& column : deviceColumns) {
+        if (!ensureColumn(QStringLiteral("devices"),
+                          QLatin1String(column.name),
+                          QLatin1String(column.definition))) {
+            return false;
+        }
+    }
+
+    static const ColumnDef testColumns[] = {
+        {"vri_id", "TEXT"},
+        {"source", "TEXT DEFAULT 'mdb'"}
+    };
+    for (const ColumnDef& column : testColumns) {
+        if (!ensureColumn(QStringLiteral("device_tests"),
+                          QLatin1String(column.name),
+                          QLatin1String(column.definition))) {
+            return false;
+        }
+    }
+
+    // Индекс по vri_id создаётся после миграции колонок.
+    if (!q.exec(QStringLiteral(
+            "CREATE INDEX IF NOT EXISTS idx_tests_vri ON device_tests(dev_id, vri_id)"))) {
+        m_lastError = QStringLiteral("Ошибка индексации базы приборов:\n%1")
+                          .arg(q.lastError().text());
+        return false;
+    }
+
+    // Единственный источник данных — MDB. Записи о поверках, добавленные
+    // предыдущими версиями из ФГИС «Аршин», удаляются, иначе они искажают
+    // дату последней поверки прибора.
+    if (!q.exec(QStringLiteral(
+            "DELETE FROM device_tests WHERE LOWER(COALESCE(source,'')) = 'fgis'"))) {
+        m_lastError = QStringLiteral("Ошибка очистки записей ФГИС:\n%1")
+                          .arg(q.lastError().text());
+        return false;
+    }
+
+    return true;
+}
+
+bool DeviceRepository::ensureColumn(const QString& table, const QString& column,
+                                    const QString& definition)
+{
+    QSqlQuery info(m_db);
+    if (!info.exec(QStringLiteral("PRAGMA table_info(%1)").arg(table))) {
+        m_lastError = info.lastError().text();
+        return false;
+    }
+
+    while (info.next()) {
+        if (info.value(1).toString().compare(column, Qt::CaseInsensitive) == 0)
+            return true;
+    }
+
+    QSqlQuery alter(m_db);
+    if (!alter.exec(QStringLiteral("ALTER TABLE %1 ADD COLUMN %2 %3")
+                        .arg(table, column, definition))) {
+        m_lastError = QStringLiteral("Не удалось обновить схему базы приборов:\n%1")
+                          .arg(alter.lastError().text());
+        return false;
+    }
     return true;
 }
 
@@ -146,7 +231,11 @@ QList<Device> DeviceRepository::loadDevices()
         "SELECT d.id, COALESCE(d.name,''), COALESCE(d.reg_num,''), COALESCE(d.factory_num,''),"
         "       COALESCE(d.no_test,0), COALESCE(d.fac_ids,''), COALESCE(d.si_err,''),"
         "       COALESCE(d.dop_fld3,''), COALESCE(d.active,1),"
-        "       COALESCE(lt.begin_date,''), COALESCE(lt.end_date,''), COALESCE(tc.cnt,0)"
+        "       COALESCE(lt.begin_date,''), COALESCE(lt.end_date,''), COALESCE(tc.cnt,0),"
+        "       COALESCE(d.fgis_checked_at,''), COALESCE(d.fgis_update_at,''),"
+        "       COALESCE(d.fgis_has_update,0), COALESCE(d.fgis_vri_id,''),"
+        "       COALESCE(d.fgis_new_begin,''), COALESCE(d.fgis_new_end,''),"
+        "       COALESCE(d.fgis_new_doc,''), COALESCE(d.fgis_new_org,'')"
         "  FROM devices d"
         "  LEFT JOIN ("
         "      SELECT dev_id, MAX(begin_date) AS max_begin, COUNT(*) AS cnt"
@@ -180,6 +269,14 @@ QList<Device> DeviceRepository::loadDevices()
         d.latestBegin = DeviceUtils::normalizeDate(q.value(9));
         d.latestEnd   = DeviceUtils::normalizeDate(q.value(10));
         d.testCount   = q.value(11).toInt();
+        d.fgisCheckedAt = q.value(12).toString();
+        d.fgisUpdateAt  = q.value(13).toString();
+        d.fgisHasUpdate = q.value(14).toInt() != 0;
+        d.fgisVriId     = q.value(15).toString();
+        d.fgisNewBegin  = DeviceUtils::normalizeDate(q.value(16));
+        d.fgisNewEnd    = DeviceUtils::normalizeDate(q.value(17));
+        d.fgisNewDoc    = q.value(18).toString();
+        d.fgisNewOrg    = q.value(19).toString();
 
         // Пересчитываем активность в памяти, чтобы UI сразу видел актуальный
         // статус без лишних записей в базу при каждом открытии вкладки.
@@ -228,7 +325,8 @@ QList<DeviceTest> DeviceRepository::testsForDevice(const QString& deviceId) cons
     QSqlQuery q(m_db);
     q.prepare(QStringLiteral(
         "SELECT COALESCE(org_reg,''), COALESCE(num_doc,''),"
-        "       COALESCE(begin_date,''), COALESCE(end_date,'')"
+        "       COALESCE(begin_date,''), COALESCE(end_date,''),"
+        "       COALESCE(vri_id,''), COALESCE(source,'mdb')"
         "  FROM device_tests WHERE dev_id = ?"
         " ORDER BY begin_date DESC, id DESC"));
     q.addBindValue(deviceId);
@@ -243,6 +341,8 @@ QList<DeviceTest> DeviceRepository::testsForDevice(const QString& deviceId) cons
         t.numDoc    = q.value(1).toString();
         t.beginDate = DeviceUtils::normalizeDate(q.value(2));
         t.endDate   = DeviceUtils::normalizeDate(q.value(3));
+        t.vriId     = q.value(4).toString();
+        t.source    = q.value(5).toString();
         tests << t;
     }
     return tests;
@@ -438,6 +538,8 @@ DeviceImportResult DeviceRepository::importFromMdb(const QString& mdbPath)
     QSqlDatabase::removeDatabase(mdbConnectionName);
 
     // --- Сохранение в локальную SQLite ----------------------------------
+    // Импорт из MDB полностью заменяет кэш приборов, включая отметки ФГИС:
+    // синие индикаторы «Обновлено» сбрасываются, пока MDB не обновят.
     if (!m_db.transaction()) {
         result.error = QStringLiteral("Не удалось начать транзакцию:\n%1")
                            .arg(m_db.lastError().text());
@@ -469,8 +571,8 @@ DeviceImportResult DeviceRepository::importFromMdb(const QString& mdbPath)
 
     QSqlQuery insTest(m_db);
     insTest.prepare(QStringLiteral(
-        "INSERT INTO device_tests (dev_id, org_reg, num_doc, begin_date, end_date)"
-        " VALUES (?, ?, ?, ?, ?)"));
+        "INSERT INTO device_tests (dev_id, org_reg, num_doc, begin_date, end_date, vri_id, source)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)"));
 
     const QDate today = QDate::currentDate();
 
@@ -503,11 +605,17 @@ DeviceImportResult DeviceRepository::importFromMdb(const QString& mdbPath)
             insTest.bindValue(2, t.numDoc);
             insTest.bindValue(3, t.beginDate);
             insTest.bindValue(4, t.endDate);
+            insTest.bindValue(5, t.vriId);
+            insTest.bindValue(6, QStringLiteral("mdb"));
             if (!insTest.exec())
                 return rollback(QStringLiteral("Ошибка записи поверки:\n%1")
                                     .arg(insTest.lastError().text()));
         }
     }
+
+    // --- Отметки ФГИС не восстанавливаются ------------------------------
+    // Данные базы полностью берутся из MDB, поэтому после переимпорта
+    // синие индикаторы «Обновлено» сбрасываются.
 
     QSqlQuery insPerson(m_db);
     insPerson.prepare(QStringLiteral(
@@ -538,6 +646,70 @@ DeviceImportResult DeviceRepository::importFromMdb(const QString& mdbPath)
     result.devices = devices.size();
     result.persons = persons.size();
     return result;
+}
+
+bool DeviceRepository::markFgisChecked(const QString& deviceId, const QString& checkedAt)
+{
+    if (!m_valid || deviceId.isEmpty())
+        return false;
+
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("UPDATE devices SET fgis_checked_at = ? WHERE id = ?"));
+    q.addBindValue(checkedAt);
+    q.addBindValue(deviceId);
+    if (!q.exec()) {
+        m_lastError = q.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+bool DeviceRepository::markFgisUpdate(const QString& deviceId,
+                                      const QString& vriId,
+                                      const QString& orgTitle,
+                                      const QString& verificationDate,
+                                      const QString& validDate,
+                                      const QString& resultDocnum,
+                                      const QString& checkedAt,
+                                      QString* error)
+{
+    auto fail = [this, error](const QString& message) {
+        if (error)
+            *error = message;
+        m_lastError = message;
+        return false;
+    };
+
+    if (!m_valid || deviceId.isEmpty())
+        return fail(QStringLiteral("Локальная база приборов недоступна."));
+
+    // Меняется только отметка о результате проверки. История поверок и дата
+    // последней поверки остаются такими, какие пришли из MDB.
+    QSqlQuery update(m_db);
+    update.prepare(QStringLiteral(
+        "UPDATE devices SET fgis_checked_at = ?, fgis_update_at = ?, fgis_has_update = 1,"
+        "       fgis_vri_id = ?, fgis_new_begin = ?, fgis_new_end = ?,"
+        "       fgis_new_doc = ?, fgis_new_org = ?"
+        " WHERE id = ?"));
+    update.addBindValue(checkedAt);
+    update.addBindValue(checkedAt);
+    update.addBindValue(vriId.trimmed());
+    update.addBindValue(DeviceUtils::normalizeDate(verificationDate));
+    update.addBindValue(DeviceUtils::normalizeDate(validDate));
+    update.addBindValue(resultDocnum.trimmed());
+    update.addBindValue(orgTitle);
+    update.addBindValue(deviceId);
+    if (!update.exec()) {
+        return fail(QStringLiteral("Ошибка сохранения отметки ФГИС:\n%1")
+                        .arg(update.lastError().text()));
+    }
+    if (update.numRowsAffected() <= 0) {
+        return fail(QStringLiteral("Прибор «%1» не найден в базе.").arg(deviceId));
+    }
+
+    if (error)
+        error->clear();
+    return true;
 }
 
 bool DeviceRepository::vacuum()

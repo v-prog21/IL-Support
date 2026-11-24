@@ -19,7 +19,7 @@ template <typename T> class QFutureWatcher;
 class DeviceTableModel;
 class DeviceFilterProxyModel;
 class FgisClient;
-class FgisSearchDialog;
+class FgisWindow;
 
 class DevicesWidget : public QWidget {
     Q_OBJECT
@@ -49,8 +49,7 @@ private:
 
     void applySearch(const QString& text);
     void openDetailsForCurrent();
-    void openFgisForCurrent();
-    void openFgisSearch();
+    void openFgisWindow();
     void showContextMenu(const QPoint& position);
     void setImporting(bool importing, const QString& message = QString());
     void updateStats();
@@ -65,9 +64,8 @@ private:
     QLineEdit* m_search = nullptr;
     QComboBox* m_statusFilter = nullptr;
     QPushButton* m_refreshButton = nullptr;
-    QPushButton* m_fgisSearchButton = nullptr;
+    QPushButton* m_fgisWindowButton = nullptr;
     QPushButton* m_detailsButton = nullptr;
-    QPushButton* m_fgisButton = nullptr;
     QLabel* m_statsLabel = nullptr;
     QLabel* m_syncLabel = nullptr;
     QLabel* m_emptyStatus = nullptr;
@@ -75,6 +73,7 @@ private:
     QStackedWidget* m_stack = nullptr;
     QTimer* m_searchTimer = nullptr;
     FgisClient* m_fgis = nullptr;
+    FgisWindow* m_fgisWindow = nullptr;
     QFutureWatcher<DeviceImportResult>* m_importWatcher = nullptr;
 
     bool m_importing = false;

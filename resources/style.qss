@@ -150,6 +150,16 @@ QFrame#ticketHeader {
     border-radius: 10px;
 }
 
+QFrame#fgisCard {
+    background-color: #eff6ff;
+    border: 1px solid #bfdbfe;
+    border-radius: 10px;
+}
+
+QFrame#fgisCard QLabel {
+    color: #1e3a8a;
+}
+
 /* ------------------------------- Кнопки ----------------------------- */
 QPushButton {
     background-color: #2563eb;
@@ -273,10 +283,8 @@ QTableWidget::item {
     border: none;
 }
 
-QTableView::item:hover,
-QTableWidget::item:hover {
-    background-color: #f6f9ff;
-}
+/* hover убран: в больших таблицах Qt пересчитывает стиль элементов при
+   наведении, что даёт заметные подтормаживания при прокрутке. */
 
 QTableView::item:selected,
 QTableWidget::item:selected {
@@ -668,4 +676,75 @@ QDialogButtonBox QPushButton {
 
 QFormLayout QLabel {
     color: #334155;
+}
+
+/* -------------------- Окно сведений о приборе ----------------------- */
+QDialog#deviceDetailDialog {
+    background-color: #f3f5fa;
+}
+
+QFrame#deviceDetailHeader,
+QFrame#deviceDetailCard {
+    background-color: #ffffff;
+    border: 1px solid #e3e8f2;
+    border-radius: 14px;
+}
+
+QFrame#deviceDetailHeader {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                                stop:0 #ffffff, stop:1 #f8fbff);
+}
+
+QLabel#deviceDetailTitle {
+    font-size: 18pt;
+    font-weight: 700;
+    color: #0f172a;
+}
+
+QLabel#deviceDetailSubtitle {
+    font-size: 10pt;
+    color: #64748b;
+}
+
+QLabel#deviceDetailSectionTitle {
+    font-size: 11pt;
+    font-weight: 700;
+    color: #0f172a;
+}
+
+QLabel#deviceDetailFieldLabel {
+    font-size: 8.5pt;
+    font-weight: 700;
+    color: #64748b;
+}
+
+QLabel#deviceDetailValue {
+    font-size: 10pt;
+    color: #1e293b;
+}
+
+QLabel#deviceDetailMuted {
+    font-size: 9pt;
+    color: #64748b;
+}
+
+QTableWidget#deviceDetailTable {
+    background-color: #ffffff;
+    alternate-background-color: #fbfcff;
+    border: 1px solid #e8edf5;
+    border-radius: 10px;
+    gridline-color: transparent;
+    outline: 0;
+    selection-background-color: #e8f0ff;
+    selection-color: #1e3a8a;
+}
+
+QTableWidget#deviceDetailTable::item {
+    padding: 7px 10px;
+    border: none;
+}
+
+QTableWidget#deviceDetailTable::item:selected {
+    background-color: #e8f0ff;
+    color: #1e3a8a;
 }

@@ -56,6 +56,27 @@ QDate parseDate(const QString& raw)
         s = s.left(10);
     }
 
+    // Быстрый путь для самых частых форматов, без QLocale/списка форматов.
+    if (s.size() == 10) {
+        const QChar c4 = s.at(4);
+        const QChar c7 = s.at(7);
+        if (c4 == QLatin1Char('-') && c7 == QLatin1Char('-')) {
+            const QDate d = QDate::fromString(s, Qt::ISODate);
+            if (d.isValid())
+                return d;
+        } else if (c4 == QLatin1Char('.') && c7 == QLatin1Char('.')) {
+            bool okY = false, okM = false, okD = false;
+            const int year = s.mid(6, 4).toInt(&okY);
+            const int month = s.mid(3, 2).toInt(&okM);
+            const int day = s.mid(0, 2).toInt(&okD);
+            if (okY && okM && okD) {
+                const QDate d(year, month, day);
+                if (d.isValid())
+                    return d;
+            }
+        }
+    }
+
     static const QStringList formats = {
         QStringLiteral("yyyy-MM-dd"),
         QStringLiteral("dd.MM.yyyy"),
@@ -73,7 +94,6 @@ QDate parseDate(const QString& raw)
             return d;
     }
 
-    // Последняя попытка — локальный формат.
     const QDate d = QLocale().toDate(s, QLocale::ShortFormat);
     return d;
 }
@@ -162,6 +182,60 @@ int daysLeft(const QString& endDate)
     if (!end.isValid())
         return INT_MIN;
     return QDate::currentDate().daysTo(end);
+}
+
+bool expiresSoon(const QString& endDate, int days)
+{
+    const QDate end = parseDate(endDate);
+    if (!end.isValid())
+        return false;
+    return QDate::currentDate().daysTo(end) <= days;
+}
+
+bool isOurLab(const QString& orgTitle)
+{
+    const QString text = orgTitle.toCaseFolded();
+    // Ищем основы слов, чтобы совпадали и «безопасность», и «безопасности»,
+    // и «Территория», и «территории».
+    return text.contains(QStringLiteral("территори"))
+        && text.contains(QStringLiteral("безопасн"));
+}
+
+bool sameOrganization(const QString& left, const QString& right)
+{
+    const auto normalize = [](const QString& value) {
+        QString result;
+        result.reserve(value.size());
+        for (const QChar ch : value.toCaseFolded()) {
+            const ushort code = ch.unicode();
+            if (code == 0x00AB || code == 0x00BB      // « »
+                || code == 0x0022 || code == 0x0027    // " '
+                || code == 0x201C || code == 0x201D || code == 0x201E) {
+                continue;
+            }
+            result.append(ch);
+        }
+        return result.simplified();
+    };
+
+    const QString a = normalize(left);
+    const QString b = normalize(right);
+    return !a.isEmpty() && a == b;
+}
+
+int compareVerificationDates(const QString& candidate, const QString& stored)
+{
+    const QDate candidateDate = parseDate(candidate);
+    if (!candidateDate.isValid())
+        return -1;
+
+    const QDate storedDate = parseDate(stored);
+    if (!storedDate.isValid())
+        return 1;
+
+    if (candidateDate == storedDate)
+        return 0;
+    return candidateDate > storedDate ? 1 : -1;
 }
 
 QString indicatorShort(IndicatorBucket bucket)

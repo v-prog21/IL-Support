@@ -4,6 +4,7 @@
 #include <QSortFilterProxyModel>
 #include <QStyledItemDelegate>
 
+#include "deviceutils.h"
 #include "devicerepository.h"
 
 class DeviceTableModel : public QAbstractTableModel {
@@ -23,7 +24,8 @@ public:
         FilterRole,
         BucketRole,
         StatusTextRole,
-        DeviceIdRole
+        DeviceIdRole,
+        FgisUpdatedRole
     };
 
     explicit DeviceTableModel(QObject* parent = nullptr);
@@ -38,7 +40,23 @@ public:
                         int role = Qt::DisplayRole) const override;
 
 private:
+    struct RowCache {
+        QString name;
+        QString factory;
+        QString verification;
+        QString filterText;
+        QString statusText;
+        QString sortName;
+        QString sortFactory;
+        QString tooltip;
+        DeviceUtils::IndicatorBucket bucket = DeviceUtils::Unknown;
+        bool fgisHasUpdate = false;
+    };
+
+    void rebuildCache();
+
     QList<Device> m_devices;
+    QVector<RowCache> m_cache;
 };
 
 class DeviceFilterProxyModel : public QSortFilterProxyModel {

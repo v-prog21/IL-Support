@@ -1,57 +1,49 @@
 #pragma once
 
 #include <QDialog>
-#include <QJsonArray>
 #include <QList>
 
+#include "fgisclient.h"
+
+class QLabel;
 class QLineEdit;
 class QPushButton;
+class QSpinBox;
 class QTableWidget;
-class QLabel;
 
-class QNetworkAccessManager;
-class QNetworkReply;
-
-struct FgisSearchResult {
-    QString vriId;
-    QString miNumber;
-    QString orgTitle;
-    QString verificationDate;
-    QString validDate;
-    QString resultDocnum;
-    QString miType;
-    QString miModification;
-    QString applicant;
-};
-
+/// Окно атрибутивного поиска в ФГИС «Аршин» (eapi/vri).
 class FgisSearchDialog : public QDialog {
     Q_OBJECT
 public:
     explicit FgisSearchDialog(QWidget* parent = nullptr);
-    ~FgisSearchDialog() override;
 
-    void setInitialQuery(const QString& text);
-
-private slots:
-    void startSearch();
-    void onSearchFinished();
-    void onRowActivated(int row, int column);
-    void openSelected();
+    /// Заполняет поля данными выбранного прибора.
+    void prefill(const QString& miNumber, const QString& mitNumber,
+                 const QString& docnum = QString());
 
 private:
-    void performSearch(const QString& query, int start = 0);
-    void populateTable(const QJsonArray& items);
-    void openCard(const FgisSearchResult& result);
-    static QString valueToString(const QJsonValue& value);
-    static QString fieldString(const QJsonObject& object, const char* key);
+    void startSearch();
+    void onSearchFinished(int requestId, const QList<FgisVriResult>& results,
+                          int total, const QString& error);
+    void openSelected();
+    void populate(const QList<FgisVriResult>& results);
+    void selectRecommendedRow();
 
-    QLineEdit* m_queryEdit = nullptr;
+    FgisClient* m_client = nullptr;
+
+    QLineEdit* m_miNumber = nullptr;
+    QLineEdit* m_mitNumber = nullptr;
+    QLineEdit* m_docnum = nullptr;
+    QLineEdit* m_orgTitle = nullptr;
+    QLineEdit* m_dateFrom = nullptr;
+    QLineEdit* m_dateTo = nullptr;
+    QSpinBox* m_rows = nullptr;
     QPushButton* m_searchButton = nullptr;
     QPushButton* m_openButton = nullptr;
     QTableWidget* m_table = nullptr;
     QLabel* m_statusLabel = nullptr;
 
-    QNetworkAccessManager* m_network = nullptr;
-    QNetworkReply* m_reply = nullptr;
-    QList<FgisSearchResult> m_results;
+    QList<FgisVriResult> m_results;
+    int m_requestId = 0;
+    bool m_loading = false;
 };

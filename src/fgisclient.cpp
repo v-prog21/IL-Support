@@ -1,5 +1,7 @@
 #include "fgisclient.h"
 
+#include "deviceutils.h"
+
 #include <QDesktopServices>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -10,10 +12,68 @@
 #include <QUrl>
 #include <QUrlQuery>
 
+#include <memory>
+
+namespace {
+
+constexpr const char* kApiUrl = "https://fgis.gost.ru/fundmetrology/eapi/vri";
+
+} // namespace
+
 FgisClient::FgisClient(QObject* parent)
     : QObject(parent)
     , m_network(new QNetworkAccessManager(this))
 {
+}
+
+FgisVriResult chooseLatestVerification(const QList<FgisVriResult>& candidates,
+                                       const QString& storedDate,
+                                       const QString& storedOrg)
+{
+    QList<FgisVriResult> active;
+    active.reserve(candidates.size());
+    for (const FgisVriResult& item : candidates) {
+        if (item.applicability)
+            active << item;
+    }
+    if (active.isEmpty())
+        return {};
+
+    QList<FgisVriResult> pool = active;
+    if (active.size() > 1) {
+        QList<FgisVriResult> lab;
+        QList<FgisVriResult> sameOrg;
+        for (const FgisVriResult& item : active) {
+            if (DeviceUtils::compareVerificationDates(item.verificationDate, storedDate) <= 0)
+                continue;
+            if (DeviceUtils::isOurLab(item.orgTitle))
+                lab << item;
+            else if (DeviceUtils::sameOrganization(item.orgTitle, storedOrg))
+                sameOrg << item;
+        }
+        if (!lab.isEmpty())
+            pool = lab;
+        else if (!sameOrg.isEmpty())
+            pool = sameOrg;
+    }
+
+    FgisVriResult latest;
+    bool haveLatest = false;
+    for (const FgisVriResult& item : pool) {
+        if (!haveLatest) {
+            latest = item;
+            haveLatest = true;
+            continue;
+        }
+        const int byDate =
+            DeviceUtils::compareVerificationDates(item.verificationDate, latest.verificationDate);
+        if (byDate > 0
+            || (byDate == 0 && DeviceUtils::isOurLab(item.orgTitle)
+                && !DeviceUtils::isOurLab(latest.orgTitle))) {
+            latest = item;
+        }
+    }
+    return latest;
 }
 
 QString FgisClient::valueToString(const QJsonValue& value)
@@ -36,159 +96,221 @@ QString FgisClient::valueToString(const QJsonValue& value)
 
 QString FgisClient::directCardUrl(const QString& vriId)
 {
-    return QStringLiteral("https://fgis.gost.ru/fundmetrology/cm/results/%1").arg(vriId.trimmed());
+    return QStringLiteral("https://fgis.gost.ru/fundmetrology/cm/results/%1")
+        .arg(vriId.trimmed());
 }
 
-QString FgisClient::searchPageUrl(const QString& query)
+QList<FgisVriResult> FgisClient::parseItems(const QJsonObject& root, int* total)
 {
-    QUrl url(QStringLiteral("https://fgis.gost.ru/fundmetrology/cm/results"));
-    QUrlQuery q;
-    q.addQueryItem(QStringLiteral("filter_mi_number"), query);
-    url.setQuery(q);
-    return url.toString();
+    const QJsonObject result = root.value(QStringLiteral("result")).toObject();
+    const QJsonArray items = result.value(QStringLiteral("items")).toArray();
+    if (total)
+        *total = result.value(QStringLiteral("count")).toInt(items.size());
+
+    QList<FgisVriResult> results;
+    results.reserve(items.size());
+
+    for (const QJsonValue& value : items) {
+        if (!value.isObject())
+            continue;
+        const QJsonObject o = value.toObject();
+
+        FgisVriResult item;
+        item.vriId = valueToString(o.value(QStringLiteral("vri_id"))).trimmed();
+        if (item.vriId.isEmpty())
+            item.vriId = valueToString(o.value(QStringLiteral("vriInfoId"))).trimmed();
+        if (item.vriId.isEmpty())
+            continue;
+
+        item.miNumber = valueToString(o.value(QStringLiteral("mi_number"))).trimmed();
+        item.mitNumber = valueToString(o.value(QStringLiteral("mit_number"))).trimmed();
+        item.mitTitle = valueToString(o.value(QStringLiteral("mit_title"))).trimmed();
+        item.mitNotation = valueToString(o.value(QStringLiteral("mit_notation"))).trimmed();
+        item.miModification =
+            valueToString(o.value(QStringLiteral("mi_modification"))).trimmed();
+        item.resultDocnum =
+            valueToString(o.value(QStringLiteral("result_docnum"))).trimmed();
+        if (item.resultDocnum.isEmpty())
+            item.resultDocnum = valueToString(o.value(QStringLiteral("applicible_docnum"))).trimmed();
+        item.verificationDate =
+            valueToString(o.value(QStringLiteral("verification_date"))).trimmed();
+        item.validDate = valueToString(o.value(QStringLiteral("valid_date"))).trimmed();
+        item.orgTitle = valueToString(o.value(QStringLiteral("org_title"))).trimmed();
+
+        const QJsonValue applicability = o.value(QStringLiteral("applicability"));
+        item.applicability = applicability.isBool() ? applicability.toBool() : true;
+
+        results << item;
+    }
+
+    return results;
 }
 
-void FgisClient::search(const QString& query, int rows)
+void FgisClient::searchAttributes(const FgisSearchParams& params, int requestId)
 {
-    const QString text = query.trimmed();
-    if (text.isEmpty()) {
-        emit searchFinished({}, QStringLiteral("Пустой поисковый запрос."));
+    if (params.isEmpty()) {
+        emit searchFinished(requestId, {}, 0,
+                            QStringLiteral("Задайте хотя бы один параметр поиска."));
         return;
     }
 
-    QUrl url(QStringLiteral("https://fgis.gost.ru/fundmetrology/eapi/vri"));
-    QUrlQuery params;
-    // Публичный API поддерживает шаблон *...* для поиска по атрибутам.
-    params.addQueryItem(QStringLiteral("search"), QStringLiteral("*%1*").arg(text));
-    params.addQueryItem(QStringLiteral("rows"), QString::number(qMax(1, rows)));
-    params.addQueryItem(QStringLiteral("start"), QStringLiteral("0"));
-    url.setQuery(params);
+    runQuery(buildSearchUrl(params), requestId);
+}
 
+QUrl FgisClient::buildSearchUrl(const FgisSearchParams& params)
+{
+    QUrl url(QString::fromLatin1(kApiUrl));
+    QUrlQuery query;
+
+    auto add = [&query](const char* name, const QString& value) {
+        const QString text = value.trimmed();
+        if (!text.isEmpty())
+            query.addQueryItem(QString::fromLatin1(name), text);
+    };
+
+    add("search", params.searchText);
+    add("mi_number", params.miNumber);
+    add("mit_number", params.mitNumber);
+    add("result_docnum", params.resultDocnum);
+    add("verification_date_start", params.verificationDateStart);
+    add("verification_date_end", params.verificationDateEnd);
+    if (params.year > 0)
+        add("year", QString::number(params.year));
+    if (params.sortByVerificationDateDesc)
+        add("sort", QStringLiteral("verification_date desc"));
+    add("rows", QString::number(qBound(1, params.rows, 100)));
+    add("start", QString::number(qMax(0, params.start)));
+
+    url.setQuery(query);
+    return url;
+}
+
+void FgisClient::fetchLatest(const QString& miNumber, const QString& mitNumber,
+                             const QString& verificationDateStart, int requestId)
+{
+    FgisSearchParams params;
+    params.miNumber = miNumber;
+    params.mitNumber = mitNumber;
+    params.verificationDateStart = verificationDateStart;
+    params.rows = 100;
+    params.sortByVerificationDateDesc = true;
+    searchAttributes(params, requestId);
+}
+
+void FgisClient::runQuery(const QUrl& url, int requestId)
+{
     QNetworkRequest request(url);
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("SupportIL/2.0"));
-    request.setTransferTimeout(15000);
+    request.setTransferTimeout(20000);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::NoLessSafeRedirectPolicy);
 
     QNetworkReply* reply = m_network->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, requestId] {
         reply->deleteLater();
 
         if (reply->error() != QNetworkReply::NoError) {
-            emit searchFinished({}, reply->errorString());
+            emit searchFinished(requestId, {}, 0, reply->errorString());
             return;
         }
 
-        const QJsonDocument json = QJsonDocument::fromJson(reply->readAll());
-        const QJsonArray items = json.object()
-                                     .value(QStringLiteral("result")).toObject()
-                                     .value(QStringLiteral("items")).toArray();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray data = reply->readAll();
+        QJsonParseError parseError{};
+        const QJsonDocument json = QJsonDocument::fromJson(data, &parseError);
 
-        QList<FgisVriResult> results;
-        results.reserve(items.size());
-        for (const QJsonValue& value : items) {
-            const QJsonObject o = value.toObject();
-            FgisVriResult item;
-            item.vriId = valueToString(o.value(QStringLiteral("vri_id")));
-            if (item.vriId.isEmpty())
-                item.vriId = valueToString(o.value(QStringLiteral("vriInfoId")));
-            if (item.vriId.isEmpty())
-                continue;
-            item.miNumber = valueToString(o.value(QStringLiteral("mi_number")));
-            item.resultDocnum = valueToString(o.value(QStringLiteral("result_docnum")));
-            item.verificationDate = valueToString(o.value(QStringLiteral("verification_date")));
-            item.validDate = valueToString(o.value(QStringLiteral("valid_date")));
-            item.orgTitle = valueToString(o.value(QStringLiteral("org_title")));
-            results << item;
+        if (status >= 400 || parseError.error != QJsonParseError::NoError
+            || !json.isObject()) {
+            QString message = reply->errorString();
+            if (json.isObject()) {
+                const QJsonObject root = json.object();
+                for (const char* key : {"error", "message", "detail"}) {
+                    const QString text =
+                        valueToString(root.value(QLatin1String(key))).trimmed();
+                    if (!text.isEmpty()) {
+                        message = text;
+                        break;
+                    }
+                }
+            }
+            if (message.trimmed().isEmpty() || message == QLatin1String("Unknown error"))
+                message = QStringLiteral("ФГИС вернула ошибку HTTP %1.").arg(status);
+            emit searchFinished(requestId, {}, 0, message);
+            return;
         }
 
-        emit searchFinished(results, QString());
+        int total = 0;
+        const QList<FgisVriResult> results = parseItems(json.object(), &total);
+        emit searchFinished(requestId, results, total, QString());
     });
 }
 
-void FgisClient::openDocument(const QString& numDoc)
+void FgisClient::openVerification(const QString& vriId, const QString& numDoc)
 {
+    const QString cardId = vriId.trimmed();
+    if (!cardId.isEmpty()) {
+        openVriCard(cardId);
+        return;
+    }
+
     const QString doc = numDoc.trimmed();
     if (doc.isEmpty()) {
-        emit statusMessage(QStringLiteral("Не указан номер документа поверки."));
+        emit statusMessage(QStringLiteral(
+            "У прибора нет ни vri_id, ни номера документа поверки."));
         return;
     }
 
-    QUrl url(QStringLiteral("https://fgis.gost.ru/fundmetrology/eapi/vri"));
-    QUrlQuery query;
-    // Ищем по номеру документа (result_docnum / общий search) и открываем
-    // прямую ссылку на карточку найденной записи.
-    query.addQueryItem(QStringLiteral("search"), QStringLiteral("*%1*").arg(doc));
-    query.addQueryItem(QStringLiteral("rows"), QStringLiteral("10"));
-    query.addQueryItem(QStringLiteral("start"), QStringLiteral("0"));
-    url.setQuery(query);
+    emit statusMessage(QStringLiteral("Ищу карточку поверки %1 в ФГИС «Аршин»…").arg(doc));
 
-    QNetworkRequest request(url);
-    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("SupportIL/2.0"));
-    request.setTransferTimeout(12000);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                         QNetworkRequest::NoLessSafeRedirectPolicy);
+    FgisSearchParams params;
+    params.resultDocnum = doc;
+    params.rows = 20;
+    params.sortByVerificationDateDesc = true;
 
-    emit statusMessage(QStringLiteral("Ищу поверку %1 в ФГИС «Аршин»…").arg(doc));
+    auto connection = std::make_shared<QMetaObject::Connection>();
+    *connection = connect(
+        this, &FgisClient::searchFinished, this,
+        [this, connection, doc](int, const QList<FgisVriResult>& results, int,
+                                const QString& error) {
+            disconnect(*connection);
 
-    QNetworkReply* reply = m_network->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, doc] {
-        reply->deleteLater();
-
-        if (reply->error() != QNetworkReply::NoError) {
-            openFallback(doc);
-            return;
-        }
-
-        const QJsonDocument json = QJsonDocument::fromJson(reply->readAll());
-        const QJsonArray items = json.object()
-                                     .value(QStringLiteral("result")).toObject()
-                                     .value(QStringLiteral("items")).toArray();
-        if (items.isEmpty()) {
-            openFallback(doc);
-            return;
-        }
-
-        // Предпочитаем точное совпадение номера документа.
-        QString chosenId;
-        for (const QJsonValue& value : items) {
-            const QJsonObject o = value.toObject();
-            const QString id = valueToString(o.value(QStringLiteral("vri_id")));
-            const QString docNum = valueToString(o.value(QStringLiteral("result_docnum")));
-            if (id.isEmpty())
-                continue;
-            if (docNum.compare(doc, Qt::CaseInsensitive) == 0) {
-                chosenId = id;
-                break;
+            if (!error.trimmed().isEmpty()) {
+                emit statusMessage(QStringLiteral(
+                    "Не удалось найти карточку поверки: %1").arg(error));
+                return;
             }
-            if (chosenId.isEmpty())
-                chosenId = id;
-        }
 
-        if (chosenId.isEmpty()) {
-            openFallback(doc);
-            return;
-        }
+            QString chosenId;
+            for (const FgisVriResult& item : results) {
+                if (item.vriId.isEmpty())
+                    continue;
+                if (item.resultDocnum.compare(doc, Qt::CaseInsensitive) == 0) {
+                    chosenId = item.vriId;
+                    break;
+                }
+                if (chosenId.isEmpty())
+                    chosenId = item.vriId;
+            }
 
-        openVriCard(chosenId);
-    });
-}
+            if (chosenId.isEmpty()) {
+                emit statusMessage(QStringLiteral(
+                    "Карточка поверки %1 в ФГИС «Аршин» не найдена.").arg(doc));
+                return;
+            }
+            openVriCard(chosenId);
+        });
 
-void FgisClient::openFallback(const QString& numDoc)
-{
-    QUrl url(QStringLiteral("https://fgis.gost.ru/fundmetrology/cm/results"));
-    QUrlQuery query;
-    query.addQueryItem(QStringLiteral("filter_mi_number"), numDoc);
-    url.setQuery(query);
-
-    emit statusMessage(QStringLiteral(
-        "Прямая карточка не найдена, открываю поиск по номеру %1.").arg(numDoc));
-    QDesktopServices::openUrl(url);
+    searchAttributes(params, -1);
 }
 
 void FgisClient::openVriCard(const QString& vriId)
 {
-    const QUrl url(directCardUrl(vriId));
+    const QString id = vriId.trimmed();
+    if (id.isEmpty()) {
+        emit statusMessage(QStringLiteral("Не указан идентификатор карточки поверки."));
+        return;
+    }
+
     emit statusMessage(QStringLiteral("Открываю карточку поверки в ФГИС «Аршин»."));
-    QDesktopServices::openUrl(url);
+    QDesktopServices::openUrl(QUrl(directCardUrl(id)));
 }

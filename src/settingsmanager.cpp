@@ -54,9 +54,11 @@ void SettingsManager::setMdbPath(const QString& path)
 
 QString SettingsManager::devicesDbPath() const
 {
-    const QString configured = m_settings.value(QStringLiteral("paths/devicesDb")).toString();
-    if (!configured.isEmpty())
-        return configured;
+    // Кэш приборов всегда хранится на локальном компьютере: чтение с общего
+    // диска было основной причиной подвисаний окна «Приборы».
+    const QString overridePath = qEnvironmentVariable("SUPPORTIL_DEVICES_DB");
+    if (!overridePath.trimmed().isEmpty())
+        return overridePath;
 
     QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     if (dir.isEmpty())
