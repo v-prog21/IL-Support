@@ -8,11 +8,17 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLayout>
+#include <QMetaObject>
 #include <QPushButton>
+#include <QResizeEvent>
+#include <QScrollArea>
+#include <QShowEvent>
 #include <QSizePolicy>
 #include <QTableWidget>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWidget>
 
 #include <algorithm>
 
@@ -31,14 +37,50 @@ QLabel* makeFieldLabel(const QString& text)
     return label;
 }
 
+class WrapValueLabel : public QLabel {
+public:
+    explicit WrapValueLabel(const QString& text, QWidget* parent = nullptr)
+        : QLabel(text, parent)
+    {
+        setWordWrap(true);
+        setTextInteractionFlags(Qt::TextSelectableByMouse);
+        setAlignment(Qt::AlignLeft | Qt::AlignTop);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    }
+
+    // Реальная высота переноса для заданной ширины. Используется при
+    // пересчёте строк сведений, когда меняется размер диалога.
+    int neededHeightForWidth(int width) const
+    {
+        return QLabel::heightForWidth(width > 0 ? width : sizeHint().width());
+    }
+
+    int heightForWidth(int width) const override
+    {
+        const int fixed = minimumHeight();
+        return fixed > 0 ? fixed : neededHeightForWidth(width);
+    }
+
+    // Возвращаем false: иначе QGridLayout переходит в режим height-for-width
+    // и начинает распределять строки по однострочной высоте, игнорируя
+    // реальную высоту переноса. Фиксированная высота выставляется отдельно.
+    bool hasHeightForWidth() const override
+    {
+        return false;
+    }
+
+    QSize sizeHint() const override
+    {
+        QSize hint = QLabel::sizeHint();
+        hint.setHeight(heightForWidth(hint.width()));
+        return hint;
+    }
+};
+
 QLabel* makeValueLabel(const QString& text, const QString& objectName = QStringLiteral("deviceDetailValue"))
 {
-    auto* label = new QLabel(text);
+    auto* label = new WrapValueLabel(text);
     label->setObjectName(objectName);
-    label->setWordWrap(true);
-    label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    label->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-    label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     return label;
 }
 
@@ -69,11 +111,19 @@ DeviceDetailDialog::DeviceDetailDialog(const Device& device, const QList<DeviceT
 {
     setWindowTitle(QStringLiteral("Сведения о приборе"));
     setModal(true);
-    resize(960, 680);
-    setMinimumSize(760, 520);
+    resize(960, 900);
+    setMinimumSize(760, 600);
     setObjectName(QStringLiteral("deviceDetailDialog"));
 
-    auto* root = new QVBoxLayout(this);
+    auto* scroll = new QScrollArea(this);
+    scroll->setObjectName(QStringLiteral("deviceDetailScroll"));
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+
+    auto* content = new QWidget(scroll);
+    content->setObjectName(QStringLiteral("deviceDetailContent"));
+    auto* root = new QVBoxLayout(content);
     root->setContentsMargins(24, 20, 24, 20);
     root->setSpacing(14);
 
@@ -119,6 +169,7 @@ DeviceDetailDialog::DeviceDetailDialog(const Device& device, const QList<DeviceT
 
     // --- Карточка сведений -----------------------------------------------
     auto* infoCard = makeCard();
+    m_infoCard = infoCard;
     auto* infoLayout = new QVBoxLayout(infoCard);
     infoLayout->setContentsMargins(20, 16, 20, 16);
     infoLayout->setSpacing(12);
@@ -129,24 +180,28 @@ DeviceDetailDialog::DeviceDetailDialog(const Device& device, const QList<DeviceT
 
     auto* grid = new QGridLayout;
     grid->setHorizontalSpacing(24);
-    grid->setVerticalSpacing(12);
+    grid->setVerticalSpacing(18);
     grid->setContentsMargins(0, 0, 0, 0);
 
     int row = 0;
     auto addField = [&](const QString& label, const QString& value, int column, int colSpan = 1) {
         auto* field = new QVBoxLayout;
         field->setSpacing(2);
-        field->addWidget(makeFieldLabel(label));
-        field->addWidget(makeValueLabel(value));
+        auto* fieldLabel = makeFieldLabel(label);
+        auto* valueLabel = makeValueLabel(value);
+        field->addWidget(fieldLabel);
+        field->addWidget(valueLabel);
         grid->addLayout(field, row, column, 1, colSpan);
+        m_infoFields.append({row, fieldLabel, valueLabel});
     };
 
-    addField(QStringLiteral("Название"), displayName, 0, 2);
+    addField(QStringLiteral("Название"), displayName, 0, 3);
     ++row;
-    addField(QStringLiteral("Регистрационный номер"), valueOrDash(device.regNum), 0);
-    addField(QStringLiteral("Заводской номер"), valueOrDash(device.factoryNum), 1);
+    addField(QStringLiteral("Инвентарный номер"), valueOrDash(device.inventoryNum), 0);
+    addField(QStringLiteral("Регистрационный номер"), valueOrDash(device.regNum), 1);
+    addField(QStringLiteral("Заводской номер"), valueOrDash(device.factoryNum), 2);
     ++row;
-    addField(QStringLiteral("Факторы поверки"), DeviceUtils::decodeFactors(device.facIds), 0, 2);
+    addField(QStringLiteral("Факторы поверки"), DeviceUtils::decodeFactors(device.facIds), 0, 3);
     ++row;
     addField(QStringLiteral("Пределы погрешности"), valueOrDash(device.siErr), 0);
     addField(QStringLiteral("Последняя поверка"),
@@ -172,6 +227,8 @@ DeviceDetailDialog::DeviceDetailDialog(const Device& device, const QList<DeviceT
 
     grid->setColumnStretch(0, 1);
     grid->setColumnStretch(1, 1);
+    grid->setColumnStretch(2, 1);
+    m_infoGrid = grid;
     infoLayout->addLayout(grid);
     root->addWidget(infoCard);
 
@@ -214,6 +271,9 @@ DeviceDetailDialog::DeviceDetailDialog(const Device& device, const QList<DeviceT
     m_testsTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_testsTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     m_testsTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    // История может быть длинной, но она не должна растягивать диалог до
+    // огромных размеров: таблица прокручивается внутри карточки.
+    m_testsTable->setFixedHeight(240);
 
     for (int i = 0; i < tests.size(); ++i) {
         const DeviceTest& t = tests.at(i);
@@ -229,13 +289,6 @@ DeviceDetailDialog::DeviceDetailDialog(const Device& device, const QList<DeviceT
         m_testsTable->setItem(i, 3, new QTableWidgetItem(DeviceUtils::formatDateRu(t.endDate)));
     }
     testsLayout->addWidget(m_testsTable, 1);
-
-    auto* linkHint = new QLabel(
-        QStringLiteral("История поверок ведётся по MDB. Выберите строку и нажмите "
-                       "«Открыть во ФГИС «Аршин»» — откроется карточка поверки."));
-    linkHint->setObjectName(QStringLiteral("deviceDetailMuted"));
-    linkHint->setWordWrap(true);
-    testsLayout->addWidget(linkHint);
     root->addWidget(testsCard, 1);
 
     // --- Кнопки ----------------------------------------------------------
@@ -261,6 +314,11 @@ DeviceDetailDialog::DeviceDetailDialog(const Device& device, const QList<DeviceT
     buttons->addWidget(closeButton);
     root->addLayout(buttons);
 
+    scroll->setWidget(content);
+    auto* outerLayout = new QVBoxLayout(this);
+    outerLayout->setContentsMargins(0, 0, 0, 0);
+    outerLayout->addWidget(scroll);
+
     connect(fgisButton, &QPushButton::clicked, this, [this, device] {
         QString vriId;
         QString numDoc;
@@ -285,6 +343,73 @@ DeviceDetailDialog::DeviceDetailDialog(const Device& device, const QList<DeviceT
     });
     connect(m_testsTable, &QTableWidget::itemDoubleClicked, fgisButton, &QPushButton::click);
     connect(closeButton, &QPushButton::clicked, this, &QDialog::accept);
+}
+
+void DeviceDetailDialog::showEvent(QShowEvent* event)
+{
+    QDialog::showEvent(event);
+    scheduleInfoRowUpdate();
+}
+
+void DeviceDetailDialog::resizeEvent(QResizeEvent* event)
+{
+    QDialog::resizeEvent(event);
+    scheduleInfoRowUpdate();
+}
+
+void DeviceDetailDialog::scheduleInfoRowUpdate()
+{
+    QMetaObject::invokeMethod(this, [this]() { updateInfoRowHeights(); },
+                              Qt::QueuedConnection);
+}
+
+void DeviceDetailDialog::updateInfoRowHeights()
+{
+    if (!m_infoGrid || m_updatingInfoRows)
+        return;
+
+    m_updatingInfoRows = true;
+
+    const int rows = m_infoGrid->rowCount();
+    for (int row = 0; row < rows; ++row)
+        m_infoGrid->setRowMinimumHeight(row, 0);
+
+    for (const InfoField& info : m_infoFields) {
+        if (!info.value || !info.field || info.row < 0 || info.row >= rows)
+            continue;
+
+        auto* valueLabel = static_cast<WrapValueLabel*>(info.value);
+        const int valueWidth = valueLabel->width() > 0
+                                   ? valueLabel->width()
+                                   : valueLabel->sizeHint().width();
+        const int valueHeight = valueLabel->neededHeightForWidth(valueWidth);
+        valueLabel->setFixedHeight(valueHeight);
+
+        const int fieldHeight = qMax(info.field->sizeHint().height(), info.field->height());
+        const int needed = fieldHeight + 2 + valueHeight;
+
+        m_infoGrid->setRowMinimumHeight(info.row,
+                                        qMax(m_infoGrid->rowMinimumHeight(info.row), needed));
+    }
+
+    // QWidgetItem использует явный minimumSize(), а не minimumSizeHint():
+    // без явного минимума карточка сжимается и поля накладываются друг на друга.
+    if (m_infoCard)
+        m_infoCard->setMinimumHeight(m_infoCard->minimumSizeHint().height());
+
+    m_infoGrid->invalidate();
+    m_infoGrid->activate();
+    if (QLayout* rootLayout = layout()) {
+        rootLayout->invalidate();
+        rootLayout->activate();
+    }
+
+    // Содержимое должно сохранять свою полную высоту: QScrollArea покажет
+    // вертикальную полосу прокрутки вместо сжатия нижних полей.
+    if (QWidget* content = m_infoCard ? m_infoCard->parentWidget() : nullptr)
+        content->setMinimumHeight(content->minimumSizeHint().height());
+
+    m_updatingInfoRows = false;
 }
 
 int DeviceDetailDialog::selectedTestIndex() const

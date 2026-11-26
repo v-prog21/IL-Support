@@ -86,15 +86,6 @@ FgisWindow::FgisWindow(QWidget* parent)
     title->setObjectName(QStringLiteral("sectionTitle"));
     root->addWidget(title);
 
-    auto* hint = new QLabel(QStringLiteral(
-        "В окно попадают приборы, у которых поверка просрочена или истекает "
-        "менее чем через неделю. «Обновить» последовательно запрашивает "
-        "последнюю поверку в ФГИС «Аршин»; приборы, уже отмеченные синим "
-        "«Обновлено», повторно не проверяются."));
-    hint->setWordWrap(true);
-    hint->setObjectName(QStringLiteral("muted"));
-    root->addWidget(hint);
-
     // --- Панель действий ------------------------------------------------
     auto* actions = new QHBoxLayout;
     actions->setSpacing(8);
@@ -669,9 +660,10 @@ void FgisWindow::applyResults(const Device& device,
                                ? device.latestBegin
                                : device.latestEnd;
 
-    // При нескольких записях предпочитаем поверки лаборатории «Территория
-    // безопасности», затем — той же организации, что и последняя поверка по
-    // базе; иначе берём самую свежую запись. Аннулированные не учитываются.
+    // При нескольких записях предпочитаем записи, где владелец СИ —
+    // «Территория безопасности», затем — той же организации-поверителя, что и
+    // последняя поверка по базе; иначе берём самую свежую запись.
+    // Аннулированные не учитываются.
     const FgisVriResult latest =
         chooseLatestVerification(candidates, stored, storedLatestOrg(device.id));
 

@@ -41,6 +41,7 @@ public:
 
 private:
     struct RowCache {
+        QString inventory;
         QString name;
         QString factory;
         QString verification;
@@ -48,6 +49,7 @@ private:
         QString statusText;
         QString sortName;
         QString sortFactory;
+        QString sortInventory;
         QString tooltip;
         DeviceUtils::IndicatorBucket bucket = DeviceUtils::Unknown;
         bool fgisHasUpdate = false;

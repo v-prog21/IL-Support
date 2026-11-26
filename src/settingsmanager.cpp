@@ -1,9 +1,7 @@
 #include "settingsmanager.h"
 
 #include <QDir>
-#include <QHostInfo>
 #include <QStandardPaths>
-#include <QUuid>
 
 SettingsManager& SettingsManager::instance()
 {
@@ -24,22 +22,14 @@ SettingsManager::SettingsManager()
     }
 }
 
-QString SettingsManager::reportsPath() const
+QString SettingsManager::tipsPath() const
 {
-    // Удобно для автотестов и переносимых запусков: путь можно задать
-    // переменной окружения, не меняя настройки пользователя.
-    const QString overridePath = qEnvironmentVariable("SUPPORTIL_REPORTS_PATH");
-    if (!overridePath.trimmed().isEmpty())
-        return overridePath;
-
-    return m_settings.value(QStringLiteral("paths/reports"),
-                            QDir::homePath() + QStringLiteral("/BugTracker"))
-        .toString();
+    return m_settings.value(QStringLiteral("paths/tips")).toString().trimmed();
 }
 
-void SettingsManager::setReportsPath(const QString& path)
+void SettingsManager::setTipsPath(const QString& path)
 {
-    m_settings.setValue(QStringLiteral("paths/reports"), path);
+    m_settings.setValue(QStringLiteral("paths/tips"), path.trimmed());
 }
 
 QString SettingsManager::mdbPath() const
@@ -65,49 +55,4 @@ QString SettingsManager::devicesDbPath() const
         dir = QDir::homePath() + QStringLiteral("/SupportIL");
     QDir().mkpath(dir);
     return dir + QStringLiteral("/devices.db");
-}
-
-QString SettingsManager::pcName() const
-{
-    QString name = m_settings.value(QStringLiteral("pc/name")).toString();
-    if (name.isEmpty()) {
-        name = QHostInfo::localHostName();
-        m_settings.setValue(QStringLiteral("pc/name"), name);
-    }
-    return name;
-}
-
-void SettingsManager::setPcName(const QString& name)
-{
-    m_settings.setValue(QStringLiteral("pc/name"), name);
-}
-
-QString SettingsManager::networkId() const
-{
-    QString id = m_settings.value(QStringLiteral("network/id")).toString();
-    if (id.isEmpty()) {
-        id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        m_settings.setValue(QStringLiteral("network/id"), id);
-    }
-    return id;
-}
-
-int SettingsManager::networkPort() const
-{
-    return m_settings.value(QStringLiteral("network/port"), 39417).toInt();
-}
-
-void SettingsManager::setNetworkPort(int port)
-{
-    m_settings.setValue(QStringLiteral("network/port"), port);
-}
-
-bool SettingsManager::showAllReports() const
-{
-    return m_settings.value(QStringLiteral("view/showAll"), false).toBool();
-}
-
-void SettingsManager::setShowAllReports(bool value)
-{
-    m_settings.setValue(QStringLiteral("view/showAll"), value);
 }

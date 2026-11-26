@@ -30,6 +30,7 @@ void DeviceTableModel::rebuildCache()
 
         c.bucket = DeviceUtils::bucket(d.active, d.latestEnd);
         c.fgisHasUpdate = d.fgisHasUpdate;
+        c.inventory = d.inventoryNum.trimmed();
         c.name = d.name.trimmed().isEmpty() ? QStringLiteral("Без названия") : d.name.trimmed();
         c.factory = d.factoryNum.trimmed().isEmpty() ? QStringLiteral("—") : d.factoryNum.trimmed();
 
@@ -48,12 +49,15 @@ void DeviceTableModel::rebuildCache()
         c.statusText = DeviceUtils::indicatorText(c.bucket);
         c.sortName = c.name.toLower();
         c.sortFactory = d.factoryNum.trimmed().toLower();
-        c.filterText = QStringLiteral("%1 %2 %3 %4")
-                           .arg(c.name, d.factoryNum, d.regNum, d.id)
+        c.sortInventory = c.inventory.toLower();
+        c.filterText = QStringLiteral("%1 %2 %3 %4 %5")
+                           .arg(c.inventory, c.name, d.factoryNum, d.regNum, d.id)
                            .toLower();
 
         QStringList lines;
         lines << QStringLiteral("<b>%1</b>").arg(c.name.toHtmlEscaped());
+        if (!c.inventory.isEmpty())
+            lines << QStringLiteral("Инвентарный номер: %1").arg(c.inventory.toHtmlEscaped());
         const QString reg = d.regNum.trimmed();
         if (!reg.isEmpty())
             lines << QStringLiteral("Рег. номер: %1").arg(reg.toHtmlEscaped());
@@ -102,7 +106,7 @@ QVariant DeviceTableModel::data(const QModelIndex& index, int role) const
     switch (role) {
     case Qt::DisplayRole:
         switch (index.column()) {
-        case ColNum:          return row + 1;
+        case ColNum:          return c.inventory.isEmpty() ? QStringLiteral("—") : c.inventory;
         case ColName:         return c.name;
         case ColFactory:      return c.factory;
         case ColVerification: return c.verification;
@@ -133,14 +137,18 @@ QVariant DeviceTableModel::data(const QModelIndex& index, int role) const
         }
         if (index.column() == ColFactory && c.factory == QStringLiteral("—"))
             return QColor(QStringLiteral("#94a3b8"));
+        if (index.column() == ColNum && c.inventory.isEmpty())
+            return QColor(QStringLiteral("#94a3b8"));
         break;
 
     case SortRole:
         switch (index.column()) {
         case ColNum: {
             bool ok = false;
-            const qlonglong numeric = d.id.toLongLong(&ok);
-            return ok ? QVariant(numeric) : QVariant(d.id);
+            const qlonglong numeric = c.inventory.toLongLong(&ok);
+            if (ok)
+                return QVariant(numeric);
+            return c.sortInventory.isEmpty() ? QStringLiteral("\uffff") : c.sortInventory;
         }
         case ColName:
             return c.sortName;
@@ -181,7 +189,7 @@ QVariant DeviceTableModel::headerData(int section, Qt::Orientation orientation, 
         return {};
 
     switch (section) {
-    case ColNum:          return QStringLiteral("№");
+    case ColNum:          return QStringLiteral("Инв. №");
     case ColName:         return QStringLiteral("Название");
     case ColFactory:      return QStringLiteral("Заводской номер");
     case ColVerification: return QStringLiteral("Действие поверки");
@@ -221,8 +229,6 @@ void DeviceFilterProxyModel::setStatusFilter(int bucket)
 
 QVariant DeviceFilterProxyModel::data(const QModelIndex& index, int role) const
 {
-    if (role == Qt::DisplayRole && index.column() == DeviceTableModel::ColNum)
-        return index.row() + 1;
     return QSortFilterProxyModel::data(index, role);
 }
 

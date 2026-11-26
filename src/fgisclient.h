@@ -20,6 +20,7 @@ struct FgisVriResult {
     QString verificationDate;
     QString validDate;
     QString orgTitle;
+    QString miOwner; // владелец СИ (из vri/miInfo)
     bool applicability = true;
 };
 
@@ -50,8 +51,8 @@ struct FgisSearchParams {
 
 /// Выбирает наиболее подходящую запись о поверке среди полученных из ФГИС.
 /// Аннулированные записи игнорируются. Если записей несколько, предпочтение
-/// отдаётся лаборатории «Территория безопасности», затем — организации,
-/// выполнявшей последнюю поверку по базе, иначе — самой свежей записи.
+/// отдаётся записям, где владелец СИ — «Территория безопасности», затем —
+/// организации, выполнявшей последнюю поверку по базе, иначе — самой свежей.
 /// `storedDate` — дата последней поверки в локальной базе.
 FgisVriResult chooseLatestVerification(const QList<FgisVriResult>& candidates,
                                        const QString& storedDate,
@@ -88,8 +89,10 @@ signals:
 
 private:
     void runQuery(const QUrl& url, int requestId);
+    void enrichOwnersAndFinish(int requestId, QList<FgisVriResult> results, int total);
     void openVriCard(const QString& vriId);
     static QString valueToString(const QJsonValue& value);
+    static QString extractMiOwner(const QJsonObject& item);
     static QList<FgisVriResult> parseItems(const QJsonObject& root, int* total);
 
     QNetworkAccessManager* m_network;

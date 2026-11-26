@@ -12,10 +12,6 @@ add_executable(SupportIL
     src/main.cpp
     src/mainwindow.cpp
     src/mainwindow.h
-    src/reportmanager.cpp
-    src/reportmanager.h
-    src/reportmodel.cpp
-    src/reportmodel.h
     src/settingsmanager.cpp
     src/settingsmanager.h
     src/deviceutils.cpp
@@ -32,8 +28,6 @@ add_executable(SupportIL
     src/fgiswindow.h
     src/deviceswidget.cpp
     src/deviceswidget.h
-    src/networkmanager.cpp
-    src/networkmanager.h
     src/fgissearchdialog.cpp
     src/fgissearchdialog.h
     resources/resources.qrc
@@ -111,10 +105,6 @@ if(SUPPORTIL_BUILD_TESTS)
         src/devicerepository.h
         src/fgisclient.cpp
         src/fgisclient.h
-        src/reportmanager.cpp
-        src/reportmanager.h
-        src/networkmanager.cpp
-        src/networkmanager.h
         src/settingsmanager.cpp
         src/settingsmanager.h
     )

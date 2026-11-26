@@ -1,148 +1,53 @@
 #pragma once
 
 #include <QMainWindow>
-#include <QSortFilterProxyModel>
-#include <QTimer>
 
-#include "networkmanager.h"
-#include "reportmanager.h"
-#include "reportmodel.h"
-
-class QCheckBox;
-class QGroupBox;
-class QHBoxLayout;
+class DevicesWidget;
 class QLabel;
 class QLineEdit;
 class QListWidget;
-class QListWidgetItem;
 class QPushButton;
-class QScrollArea;
-class QSpinBox;
-class QSplitter;
-class QStackedWidget;
-class QTableView;
-class QTextEdit;
-class QVBoxLayout;
+class QTabWidget;
 class QWidget;
-
-class DevicesWidget;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(QWidget* parent = nullptr);
-    ~MainWindow() override;
-
-protected:
-    bool eventFilter(QObject* obj, QEvent* event) override;
-    void closeEvent(QCloseEvent* event) override;
 
 private slots:
-    void showNewChatDialog();
-    void createGroupChat();
-    void addGroupMembers();
-    void deleteCurrentChat();
-    void refreshAllLists();
-    void onActiveSelectionChanged();
-    void sendMessage();
-    void attachFiles();
     void saveSettings();
-    void autoRefresh();
-    void onRosterChanged();
-    void onRemoteMessage(const QJsonObject& payload);
-    void onHistoryReceived(const QJsonArray& items);
-    void onRemoteArchive(const QString& id);
-    void onRemoteDelete(const QString& id);
-    void onDownloadFinished(const QString& filename, const QString& path,
-                            bool ok, const QString& error);
+    void onTabChanged(int index);
 
 private:
     QWidget* buildHeaderBar();
-    QWidget* buildMessengerTab();
-    QWidget* buildRepoTab();
+    QWidget* buildTipsTab();
     QWidget* buildSettingsTab();
 
-    void rebuildChat(QVBoxLayout* chatLayout, QScrollArea* scroll,
-                     const Report& report, bool readOnly);
-    void appendChatBubble(QVBoxLayout* chatLayout, QScrollArea* scroll,
-                          const Report& report, const Message& message,
-                          bool readOnly);
-    void clearChatLayout(QVBoxLayout* layout);
-    void scrollChatToBottom(QScrollArea* scroll);
-    void showChatPlaceholder(QVBoxLayout* layout, const QString& text);
-    void renderAttachments(QHBoxLayout* layout, const Report& report,
-                           const QList<Attachment>& attachments,
-                           bool readOnly);
-    QWidget* createAttachmentChip(const Report& report, const Attachment& attachment,
-                                  bool readOnly);
-
-    bool restoreSelection(QTableView* table, QSortFilterProxyModel* proxy,
-                          ReportModel* model, const QString& reportId);
-    void displayActiveChat();
-    void updateChatHeader(const Report& report);
-    void clearActiveChat();
-    void updateTabsUnreadCount();
-    void updateHeaderStatus();
+    void refreshTips();
+    void saveTips() const;
+    QString tipsFilePath() const;
     void updateSettingsInfo();
-    void updatePendingFilesUi();
-    void updateActiveActions();
-
-    void handleAttachmentAction(const Report& report, const Attachment& attachment);
-    void maybeStartNetwork();
-    void syncPeerNames();
-    QSet<QString> onlinePeerIds() const;
-    static QString peerLabel(const PeerInfo& peer);
-    static QString messageTimeText(qint64 timestamp, const QString& fallback);
-
-    ReportManager m_rm;
-    NetworkManager m_network;
+    void updateHeaderStatus();
 
     QTabWidget* m_tabs = nullptr;
-    QTimer* m_refreshTimer = nullptr;
-    qint64 m_lastRevision = -1;
-
-    // Шапка
-    QLabel* m_headerPcLabel = nullptr;
-    QLabel* m_headerStatusLabel = nullptr;
-    QLabel* m_dbStatusLabel = nullptr;
-
-    // --- Мессенджер ---
-    QWidget* m_messengerTab = nullptr;
-    QLineEdit* m_chatSearchEdit = nullptr;
-    QPushButton* m_newChatButton = nullptr;
-
-    QTableView* m_chatTable = nullptr;
-    ReportModel* m_chatModel = nullptr;
-    QSortFilterProxyModel* m_chatProxy = nullptr;
-
-    QLabel* m_chatDetail = nullptr;
-    QLabel* m_chatStatusLabel = nullptr;
-    QWidget* m_chatAttachWidget = nullptr;
-    QHBoxLayout* m_chatAttachLayout = nullptr;
-    QScrollArea* m_chatScroll = nullptr;
-    QWidget* m_chatCanvas = nullptr;
-    QVBoxLayout* m_chatLayout = nullptr;
-    QLineEdit* m_messageInput = nullptr;
-    QPushButton* m_sendButton = nullptr;
-    QPushButton* m_attachButton = nullptr;
-    QPushButton* m_clearFilesButton = nullptr;
-    QPushButton* m_addMembersButton = nullptr;
-    QPushButton* m_deleteChatButton = nullptr;
-    QLabel* m_pendingFilesLabel = nullptr;
-    QStringList m_pendingFiles;
-    QString m_currentChatId;
-
-    // --- Приборы ---
+    QWidget* m_tipsTab = nullptr;
     DevicesWidget* m_devicesWidget = nullptr;
-
-    // --- Настройки ---
     QWidget* m_settingsTab = nullptr;
-    QLineEdit* m_pathEdit = nullptr;
-    QLineEdit* m_nameEdit = nullptr;
+
+    // Header
+    QLabel* m_headerStatusLabel = nullptr;
+
+    // Tips
+    QListWidget* m_tipsList = nullptr;
+    QPushButton* m_addTipButton = nullptr;
+    QPushButton* m_editTipButton = nullptr;
+    QPushButton* m_removeTipButton = nullptr;
+    QPushButton* m_openTipButton = nullptr;
+
+    // Settings
+    QLineEdit* m_tipsPathEdit = nullptr;
     QLineEdit* m_mdbPathEdit = nullptr;
     QLineEdit* m_devicesDbPathEdit = nullptr;
-    QLineEdit* m_reportsDbPathEdit = nullptr;
-    QSpinBox* m_portSpin = nullptr;
-    QLabel* m_settingsStatsLabel = nullptr;
     QLabel* m_settingsMdbStatusLabel = nullptr;
 };

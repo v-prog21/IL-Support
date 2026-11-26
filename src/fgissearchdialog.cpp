@@ -27,7 +27,7 @@ QString nonEmpty(const QString& value, const QString& fallback = QStringLiteral(
 
 bool isLabResult(const FgisVriResult& result)
 {
-    return DeviceUtils::isOurLab(result.orgTitle);
+    return DeviceUtils::isOurLab(result.miOwner);
 }
 
 } // namespace
@@ -43,13 +43,6 @@ FgisSearchDialog::FgisSearchDialog(QWidget* parent)
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(16, 16, 16, 16);
     root->setSpacing(10);
-
-    auto* hint = new QLabel(QStringLiteral(
-        "Атрибутивный поиск через публичный API ФГИС «Аршин» (eapi/vri). "
-        "Результаты сортируются по дате поверки: сверху — самая последняя."));
-    hint->setWordWrap(true);
-    hint->setObjectName(QStringLiteral("muted"));
-    root->addWidget(hint);
 
     auto* paramsBox = new QGroupBox(QStringLiteral("Параметры поиска"));
     auto* grid = new QGridLayout(paramsBox);
@@ -356,7 +349,7 @@ void FgisSearchDialog::selectRecommendedRow()
         return;
 
     // При нескольких результатах предпочитаем самую свежую поверку,
-    // выполненную лабораторией «Территория безопасности».
+    // где владельцем СИ является «Территория безопасности».
     int chosen = 0;
     for (int row = 0; row < m_results.size(); ++row) {
         if (isLabResult(m_results.at(row))) {

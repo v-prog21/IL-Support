@@ -18,6 +18,7 @@ struct Device {
     QString name;
     QString regNum;
     QString factoryNum;
+    QString inventoryNum; // info3 из ATT_DOP_INFO
     QString facIds;
     QString siErr;
     QString dopFld3;

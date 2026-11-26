@@ -4,11 +4,13 @@
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QDebug>
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QSqlRecord>
 #include <QUuid>
 #include <QVariant>
 
@@ -91,6 +93,7 @@ bool DeviceRepository::ensureSchema()
             "  name TEXT,"
             "  reg_num TEXT,"
             "  factory_num TEXT,"
+            "  inv_num TEXT DEFAULT '',"
             "  no_test INTEGER DEFAULT 0,"
             "  fac_ids TEXT,"
             "  si_err TEXT,"
@@ -151,7 +154,8 @@ bool DeviceRepository::ensureSchema()
         {"fgis_new_begin",   "TEXT"},
         {"fgis_new_end",     "TEXT"},
         {"fgis_new_doc",     "TEXT"},
-        {"fgis_new_org",     "TEXT"}
+        {"fgis_new_org",     "TEXT"},
+        {"inv_num",          "TEXT DEFAULT ''"}
     };
     for (const ColumnDef& column : deviceColumns) {
         if (!ensureColumn(QStringLiteral("devices"),
@@ -235,7 +239,8 @@ QList<Device> DeviceRepository::loadDevices()
         "       COALESCE(d.fgis_checked_at,''), COALESCE(d.fgis_update_at,''),"
         "       COALESCE(d.fgis_has_update,0), COALESCE(d.fgis_vri_id,''),"
         "       COALESCE(d.fgis_new_begin,''), COALESCE(d.fgis_new_end,''),"
-        "       COALESCE(d.fgis_new_doc,''), COALESCE(d.fgis_new_org,'')"
+        "       COALESCE(d.fgis_new_doc,''), COALESCE(d.fgis_new_org,''),"
+        "       COALESCE(d.inv_num,'')"
         "  FROM devices d"
         "  LEFT JOIN ("
         "      SELECT dev_id, MAX(begin_date) AS max_begin, COUNT(*) AS cnt"
@@ -277,6 +282,7 @@ QList<Device> DeviceRepository::loadDevices()
         d.fgisNewEnd    = DeviceUtils::normalizeDate(q.value(17));
         d.fgisNewDoc    = q.value(18).toString();
         d.fgisNewOrg    = q.value(19).toString();
+        d.inventoryNum  = q.value(20).toString().trimmed();
 
         // Пересчитываем активность в памяти, чтобы UI сразу видел актуальный
         // статус без лишних записей в базу при каждом открытии вкладки.
@@ -533,6 +539,100 @@ DeviceImportResult DeviceRepository::importFromMdb(const QString& mdbPath)
             // Отсутствие таблицы персонала не считается критичной ошибкой.
         }
 
+        // --- Инвентарные номера (ATT_DOP_INFO.info3) --------------------
+        {
+            QHash<QString, QString> invByDevId;
+            QString table = QStringLiteral("ATT_DOP_INFO");
+            {
+                const QStringList tables = mdb.tables(QSql::Tables);
+                for (const QString& t : tables) {
+                    if (t.compare(QStringLiteral("ATT_DOP_INFO"), Qt::CaseInsensitive) == 0) {
+                        table = t;
+                        break;
+                    }
+                }
+            }
+
+            QString devIdCol;
+            QString info3Col;
+            QSqlRecord rec = mdb.record(table);
+            if (rec.isEmpty()) {
+                QSqlQuery probe(mdb);
+                probe.setForwardOnly(true);
+                if (probe.exec(QStringLiteral("SELECT TOP 1 * FROM [%1]").arg(table)))
+                    rec = probe.record();
+            }
+            for (int i = 0; i < rec.count(); ++i) {
+                const QString field = rec.fieldName(i).trimmed();
+                const QString lower = field.toLower();
+                if (devIdCol.isEmpty()
+                    && (lower == QLatin1String("dev_id") || lower == QLatin1String("dev_num")
+                        || lower == QLatin1String("device_id") || lower == QLatin1String("id_dev"))) {
+                    devIdCol = field;
+                }
+                if (info3Col.isEmpty()
+                    && (lower == QLatin1String("info3") || lower == QLatin1String("inv_num")
+                        || lower == QLatin1String("inventory_num") || lower == QLatin1String("inventory"))) {
+                    info3Col = field;
+                }
+            }
+
+            bool ok = false;
+            if (!devIdCol.isEmpty() && !info3Col.isEmpty()) {
+                QSqlQuery q(mdb);
+                q.setForwardOnly(true);
+                ok = q.exec(QStringLiteral("SELECT [%1], [%2] FROM [%3]")
+                                .arg(devIdCol, info3Col, table));
+                if (ok) {
+                    while (q.next()) {
+                        const QString devId = q.value(0).toString().trimmed();
+                        const QString inv = q.value(1).toString().trimmed();
+                        if (!devId.isEmpty() && !inv.isEmpty())
+                            invByDevId.insert(devId, inv);
+                    }
+                } else {
+                    qWarning() << "ATT_DOP_INFO read failed:" << q.lastError().text();
+                }
+            } else {
+                QSqlQuery q(mdb);
+                q.setForwardOnly(true);
+                ok = q.exec(QStringLiteral("SELECT [dev_id], [info3] FROM [ATT_DOP_INFO]"));
+                if (!ok) {
+                    q = QSqlQuery(mdb);
+                    q.setForwardOnly(true);
+                    ok = q.exec(QStringLiteral("SELECT dev_id, info3 FROM ATT_DOP_INFO"));
+                }
+                if (ok) {
+                    while (q.next()) {
+                        const QString devId = q.value(0).toString().trimmed();
+                        const QString inv = q.value(1).toString().trimmed();
+                        if (!devId.isEmpty() && !inv.isEmpty())
+                            invByDevId.insert(devId, inv);
+                    }
+                } else {
+                    QStringList cols;
+                    for (int i = 0; i < rec.count(); ++i)
+                        cols << rec.fieldName(i);
+                    qWarning() << "ATT_DOP_INFO inventory read failed:"
+                               << q.lastError().text()
+                               << "columns:" << cols;
+                }
+            }
+
+            if (!invByDevId.isEmpty()) {
+                for (Device& d : devices)
+                    d.inventoryNum = invByDevId.value(d.id);
+                qInfo() << "Loaded inventory numbers from ATT_DOP_INFO:" << invByDevId.size();
+            } else {
+                QStringList cols;
+                for (int i = 0; i < rec.count(); ++i)
+                    cols << rec.fieldName(i);
+                qWarning() << "Inventory numbers not loaded from ATT_DOP_INFO;"
+                           << "devIdCol=" << devIdCol << "info3Col=" << info3Col
+                           << "columns=" << cols;
+            }
+        }
+
         mdb.close();
     }
     QSqlDatabase::removeDatabase(mdbConnectionName);
@@ -566,8 +666,8 @@ DeviceImportResult DeviceRepository::importFromMdb(const QString& mdbPath)
     QSqlQuery insDevice(m_db);
     insDevice.prepare(QStringLiteral(
         "INSERT INTO devices"
-        " (id, name, reg_num, factory_num, no_test, fac_ids, si_err, dop_fld3, active, data_hash)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+        " (id, name, reg_num, factory_num, inv_num, no_test, fac_ids, si_err, dop_fld3, active, data_hash)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
 
     QSqlQuery insTest(m_db);
     insTest.prepare(QStringLiteral(
@@ -589,12 +689,13 @@ DeviceImportResult DeviceRepository::importFromMdb(const QString& mdbPath)
         insDevice.bindValue(1, d.name);
         insDevice.bindValue(2, d.regNum);
         insDevice.bindValue(3, d.factoryNum);
-        insDevice.bindValue(4, d.noTest);
-        insDevice.bindValue(5, d.facIds);
-        insDevice.bindValue(6, d.siErr);
-        insDevice.bindValue(7, d.dopFld3);
-        insDevice.bindValue(8, active ? 1 : 0);
-        insDevice.bindValue(9, hash);
+        insDevice.bindValue(4, d.inventoryNum);
+        insDevice.bindValue(5, d.noTest);
+        insDevice.bindValue(6, d.facIds);
+        insDevice.bindValue(7, d.siErr);
+        insDevice.bindValue(8, d.dopFld3);
+        insDevice.bindValue(9, active ? 1 : 0);
+        insDevice.bindValue(10, hash);
         if (!insDevice.exec())
             return rollback(QStringLiteral("Ошибка записи прибора «%1»:\n%2")
                                 .arg(d.name, insDevice.lastError().text()));

@@ -488,6 +488,25 @@ QLabel#chatHeaderStatus {
     color: #64748b;
 }
 
+QWidget#chatDownload {
+    background-color: #eff6ff;
+    border-bottom: 1px solid #dbeafe;
+}
+
+QProgressBar#downloadProgress {
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    background-color: #ffffff;
+    text-align: center;
+    font-size: 8pt;
+    color: #0f172a;
+}
+
+QProgressBar#downloadProgress::chunk {
+    background-color: #2563eb;
+    border-radius: 3px;
+}
+
 QLabel#bubbleTime {
     color: #94a3b8;
     font-size: 8pt;
@@ -681,6 +700,13 @@ QFormLayout QLabel {
 /* -------------------- Окно сведений о приборе ----------------------- */
 QDialog#deviceDetailDialog {
     background-color: #f3f5fa;
+}
+
+QScrollArea#deviceDetailScroll,
+QScrollArea#deviceDetailScroll QWidget#qt_scrollarea_viewport,
+QWidget#deviceDetailContent {
+    background-color: #f3f5fa;
+    border: 0;
 }
 
 QFrame#deviceDetailHeader,

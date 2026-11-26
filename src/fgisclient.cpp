@@ -46,7 +46,7 @@ FgisVriResult chooseLatestVerification(const QList<FgisVriResult>& candidates,
         for (const FgisVriResult& item : active) {
             if (DeviceUtils::compareVerificationDates(item.verificationDate, storedDate) <= 0)
                 continue;
-            if (DeviceUtils::isOurLab(item.orgTitle))
+            if (DeviceUtils::isOurLab(item.miOwner))
                 lab << item;
             else if (DeviceUtils::sameOrganization(item.orgTitle, storedOrg))
                 sameOrg << item;
@@ -68,8 +68,8 @@ FgisVriResult chooseLatestVerification(const QList<FgisVriResult>& candidates,
         const int byDate =
             DeviceUtils::compareVerificationDates(item.verificationDate, latest.verificationDate);
         if (byDate > 0
-            || (byDate == 0 && DeviceUtils::isOurLab(item.orgTitle)
-                && !DeviceUtils::isOurLab(latest.orgTitle))) {
+            || (byDate == 0 && DeviceUtils::isOurLab(item.miOwner)
+                && !DeviceUtils::isOurLab(latest.miOwner))) {
             latest = item;
         }
     }
@@ -92,6 +92,62 @@ QString FgisClient::valueToString(const QJsonValue& value)
             return valueToString(o.value(QStringLiteral("title")));
     }
     return {};
+}
+
+QString FgisClient::extractMiOwner(const QJsonObject& item)
+{
+    auto pick = [](const QJsonObject& o, const char* key) {
+        return FgisClient::valueToString(o.value(QLatin1String(key))).trimmed();
+    };
+
+    QString owner = pick(item, "mi_owner");
+    if (owner.isEmpty())
+        owner = pick(item, "miOwner");
+    if (owner.isEmpty())
+        owner = pick(item, "owner");
+
+    if (owner.isEmpty()) {
+        const QJsonObject miInfo = item.value(QStringLiteral("miInfo")).toObject();
+        const QJsonObject single = miInfo.value(QStringLiteral("singleMI")).toObject();
+        owner = pick(single, "miOwner");
+        if (owner.isEmpty())
+            owner = pick(single, "mi_owner");
+        if (owner.isEmpty())
+            owner = pick(single, "owner");
+        if (owner.isEmpty()) {
+            const QJsonObject party = single.value(QStringLiteral("partyMI")).toObject();
+            owner = pick(party, "miOwner");
+            if (owner.isEmpty())
+                owner = pick(party, "mi_owner");
+            if (owner.isEmpty())
+                owner = pick(party, "owner");
+        }
+        if (owner.isEmpty()) {
+            const QJsonObject eta = miInfo.value(QStringLiteral("etaMI")).toObject();
+            owner = pick(eta, "miOwner");
+            if (owner.isEmpty())
+                owner = pick(eta, "mi_owner");
+            if (owner.isEmpty())
+                owner = pick(eta, "owner");
+        }
+    }
+
+    // Некоторые ответы вкладывают сведения о СИ в vriInfo/mi_info.
+    if (owner.isEmpty()) {
+        const QJsonObject vriInfo = item.value(QStringLiteral("vriInfo")).toObject();
+        owner = pick(vriInfo, "miOwner");
+        if (owner.isEmpty())
+            owner = pick(vriInfo, "mi_owner");
+        if (owner.isEmpty()) {
+            const QJsonObject miInfo = vriInfo.value(QStringLiteral("miInfo")).toObject();
+            const QJsonObject single = miInfo.value(QStringLiteral("singleMI")).toObject();
+            owner = pick(single, "miOwner");
+            if (owner.isEmpty())
+                owner = pick(single, "mi_owner");
+        }
+    }
+
+    return owner;
 }
 
 QString FgisClient::directCardUrl(const QString& vriId)
@@ -136,6 +192,8 @@ QList<FgisVriResult> FgisClient::parseItems(const QJsonObject& root, int* total)
             valueToString(o.value(QStringLiteral("verification_date"))).trimmed();
         item.validDate = valueToString(o.value(QStringLiteral("valid_date"))).trimmed();
         item.orgTitle = valueToString(o.value(QStringLiteral("org_title"))).trimmed();
+
+        item.miOwner = extractMiOwner(o);
 
         const QJsonValue applicability = o.value(QStringLiteral("applicability"));
         item.applicability = applicability.isBool() ? applicability.toBool() : true;
@@ -241,8 +299,72 @@ void FgisClient::runQuery(const QUrl& url, int requestId)
 
         int total = 0;
         const QList<FgisVriResult> results = parseItems(json.object(), &total);
-        emit searchFinished(requestId, results, total, QString());
+        enrichOwnersAndFinish(requestId, results, total);
     });
+}
+
+void FgisClient::enrichOwnersAndFinish(int requestId, QList<FgisVriResult> results, int total)
+{
+    QList<int> missing;
+    missing.reserve(results.size());
+    for (int i = 0; i < results.size() && missing.size() < 30; ++i) {
+        if (results.at(i).miOwner.trimmed().isEmpty()
+            && !results.at(i).vriId.trimmed().isEmpty()) {
+            missing << i;
+        }
+    }
+
+    if (missing.isEmpty()) {
+        emit searchFinished(requestId, results, total, QString());
+        return;
+    }
+
+    auto pending = std::make_shared<int>(missing.size());
+    auto sharedResults = std::make_shared<QList<FgisVriResult>>(results);
+
+    for (int idx : missing) {
+        const QString vriId = sharedResults->at(idx).vriId.trimmed();
+        const QUrl url(QStringLiteral("https://fgis.gost.ru/fundmetrology/eapi/vri/%1").arg(vriId));
+        QNetworkRequest request(url);
+        request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("SupportIL/2.0"));
+        request.setTransferTimeout(15000);
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                             QNetworkRequest::NoLessSafeRedirectPolicy);
+
+        QNetworkReply* reply = m_network->get(request);
+        connect(reply, &QNetworkReply::finished, this,
+                [this, reply, requestId, total, pending, sharedResults, idx] {
+            reply->deleteLater();
+
+            if (reply->error() == QNetworkReply::NoError) {
+                const QByteArray data = reply->readAll();
+                QJsonParseError parseError{};
+                const QJsonDocument json = QJsonDocument::fromJson(data, &parseError);
+                if (parseError.error == QJsonParseError::NoError && json.isObject()) {
+                    const QJsonObject root = json.object();
+                    QJsonObject item = root.value(QStringLiteral("result")).toObject();
+                    if (item.isEmpty())
+                        item = root;
+                    QString owner = extractMiOwner(item);
+                    if (owner.isEmpty()) {
+                        const QJsonObject nested = item.value(QStringLiteral("item")).toObject();
+                        if (!nested.isEmpty())
+                            owner = extractMiOwner(nested);
+                    }
+                    if (owner.isEmpty()) {
+                        const QJsonObject vriInfo = item.value(QStringLiteral("vriInfo")).toObject();
+                        if (!vriInfo.isEmpty())
+                            owner = extractMiOwner(vriInfo);
+                    }
+                    if (!owner.isEmpty() && idx >= 0 && idx < sharedResults->size())
+                        (*sharedResults)[idx].miOwner = owner;
+                }
+            }
+
+            if (--(*pending) <= 0)
+                emit searchFinished(requestId, *sharedResults, total, QString());
+        });
+    }
 }
 
 void FgisClient::openVerification(const QString& vriId, const QString& numDoc)

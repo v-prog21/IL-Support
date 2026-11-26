@@ -67,7 +67,7 @@ DevicesWidget::DevicesWidget(QWidget* parent)
     header->setSectionResizeMode(DeviceTableModel::ColFactory, QHeaderView::Interactive);
     header->setSectionResizeMode(DeviceTableModel::ColVerification, QHeaderView::Interactive);
     header->setSectionResizeMode(DeviceTableModel::ColIndicator, QHeaderView::Fixed);
-    m_table->setColumnWidth(DeviceTableModel::ColNum, 56);
+    m_table->setColumnWidth(DeviceTableModel::ColNum, 120);
     m_table->setColumnWidth(DeviceTableModel::ColFactory, 180);
     m_table->setColumnWidth(DeviceTableModel::ColVerification, 260);
     m_table->setColumnWidth(DeviceTableModel::ColIndicator, 142);
